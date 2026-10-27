@@ -37,10 +37,23 @@ def _read_rendered(wd: WorkDir) -> RenderedClips:
         i = int(path.stem)
         mp4 = wd.output_dir / f"{i:02d}_{slug(recipe.post_title)}.mp4"
         if mp4.exists():
+            # The file name matches the recipe's title, so this recipe (and its subtitle edits) is the rendered one:
+            # it is the snapshot the first review round diffs against.
             rec.clips[i] = ClipFiles(mp4=str(mp4), txt=str(mp4.with_suffix(".txt")),
-                                     safezone=str(mp4.with_name(f"{mp4.stem}_safezone.png")))
+                                     safezone=str(mp4.with_name(f"{mp4.stem}_safezone.png")),
+                                     recipe=recipe.model_dump(), subs=_read_subs(wd, i))
     save_rendered(wd, rec)
     return rec
+
+
+def _read_subs(wd: WorkDir, moment_id: int) -> dict | None:
+    path = wd.subs(moment_id)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
 
 
 def load_rendered(wd: WorkDir) -> RenderedClips:
@@ -90,31 +103,51 @@ def retire(wd: WorkDir, moment_id: int) -> list[Path]:
     return moved
 
 
+def _stage(src: Path, dst: Path) -> None:
+    # A copy, not a move: the work dir and the clips folder can sit on different drives, which os.replace cannot cross.
+    try:
+        shutil.copy2(src, dst)
+    except OSError as e:
+        dst.unlink(missing_ok=True)
+        raise OutputError(tr(f"impossible de copier {src.name} dans {dst.parent} : {e}",
+                             f"cannot copy {src.name} to {dst.parent}: {e}")) from e
+
+
 def publish(wd: WorkDir, moment_id: int, video: Path, safezone: Path, recipe: Recipe) -> Path:
     """Make `video` the current clip of the moment; the one it replaces goes to previous/."""
-    retire(wd, moment_id)
     out_dir = wd.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     mp4 = out_dir / f"{moment_id:02d}_{slug(recipe.post_title)}.mp4"
     png = out_dir / f"{mp4.stem}_safezone.png"
     txt = mp4.with_suffix(".txt")
-    # Whatever still sits on the target names was not retired above (another VOD of the same date, or files the
-    # record does not know): keep it as a version rather than overwrite it.
-    if any(p.exists() for p in (mp4, txt, png)):
-        previous = out_dir / "previous"
-        previous.mkdir(exist_ok=True)
-        v = next_version(previous, mp4.stem)
-        for src, name in ((mp4, f"{mp4.stem}.v{v}.mp4"), (txt, f"{mp4.stem}.v{v}.txt"),
-                           (png, f"{mp4.stem}.v{v}_safezone.png")):
-            if src.exists():
-                _move(src, previous / name)
-    _move(video, mp4)
-    _move(safezone, png)
+    # Copied next to its final name first (hidden), so the swap below is a rename on one drive and the current clip
+    # is gone only for that instant.
+    part_mp4, part_png = out_dir / f".{mp4.stem}.partial.mp4", out_dir / f".{mp4.stem}.partial.png"
+    try:
+        _stage(video, part_mp4)
+        _stage(safezone, part_png)
+        retire(wd, moment_id)
+        # Whatever still sits on the target names was not retired above (another VOD of the same date, or files the
+        # record does not know): keep it as a version rather than overwrite it.
+        if any(p.exists() for p in (mp4, txt, png)):
+            previous = out_dir / "previous"
+            previous.mkdir(exist_ok=True)
+            v = next_version(previous, mp4.stem)
+            for src, name in ((mp4, f"{mp4.stem}.v{v}.mp4"), (txt, f"{mp4.stem}.v{v}.txt"),
+                               (png, f"{mp4.stem}.v{v}_safezone.png")):
+                if src.exists():
+                    _move(src, previous / name)
+        _move(part_mp4, mp4)
+        _move(part_png, png)
+    finally:
+        part_mp4.unlink(missing_ok=True)
+        part_png.unlink(missing_ok=True)
+    video.unlink(missing_ok=True)
+    safezone.unlink(missing_ok=True)
     txt.write_text(f"{recipe.post_title}\n\n{recipe.post_description}\n", encoding="utf-8")
-    subs = wd.subs(moment_id)
     rec = _read_rendered(wd)
     rec.clips[moment_id] = ClipFiles(mp4=str(mp4), txt=str(txt), safezone=str(png), recipe=recipe.model_dump(),
-                                     subs=json.loads(subs.read_text(encoding="utf-8")) if subs.exists() else None)
+                                     subs=_read_subs(wd, moment_id))
     save_rendered(wd, rec)
     return mp4
 
@@ -150,8 +183,12 @@ def retitle(wd: WorkDir, moment_id: int) -> Path:
         if old_txt.exists() and old_txt != txt:
             old_txt.unlink()
     txt.write_text(f"{recipe.post_title}\n\n{recipe.post_description}\n", encoding="utf-8")
+    # Only the title and description change in the snapshot: the video is the same render, so any other recipe
+    # change still shows in `diff` and still needs a render.
+    snapshot = None if clip.recipe is None else {**clip.recipe, "post_title": recipe.post_title,
+                                                 "post_description": recipe.post_description}
     rec = _read_rendered(wd)
     rec.clips[moment_id] = clip.model_copy(update={"mp4": str(mp4), "txt": str(txt), "safezone": str(png),
-                                                   "recipe": recipe.model_dump()})
+                                                   "recipe": snapshot})
     save_rendered(wd, rec)
     return mp4

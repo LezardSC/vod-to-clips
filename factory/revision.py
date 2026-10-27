@@ -3,6 +3,7 @@
 Output lines are machine-read by Claude (it builds its reply to the streamer from them): English, never translated.
 """
 
+from .lang import tr
 from .paths import WorkDir
 from .schemas import Moment, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
 from .subtitles import MATCH_TOL, clip_words
@@ -90,7 +91,7 @@ def prune_subs(wd: WorkDir, moment_id: int) -> list[str]:
     ml = load_json(MomentList, wd.moments)
     moment: Moment | None = next((m for m in ml.moments if m.id == moment_id), None)
     if moment is None:
-        raise SchemaError(f"unknown moment {moment_id}")
+        raise SchemaError(tr(f"moment {moment_id} inconnu", f"unknown moment {moment_id}"))
     recipe = load_json(Recipe, wd.recipe(moment_id))
     edits = load_json(SubtitleEdits, path)
     starts = [w.start for w in clip_words(wd, moment, recipe.spans)]
