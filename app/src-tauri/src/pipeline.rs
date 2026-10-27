@@ -337,8 +337,8 @@ impl Pipeline {
         }
     }
 
-    /// Prepares the VOD, then starts the conversation, or reopens the stored one when the
-    /// VOD's work cache already has a session and moments.
+    /// Prepares the VOD, then starts the conversation, or offers the choice of where to resume
+    /// (`Event::Resume`) when the VOD's work cache already has moments or rendered clips.
     pub fn start_job(&self, vod: String, twitch: Option<String>) -> Result<(), String> {
         self.spawn(move |inner| inner.run_job(vod, twitch))
     }
@@ -595,6 +595,9 @@ impl Inner {
     /// Acts on the choice made after `Event::Resume`.
     fn resume(&self, start: Start) -> Result<Outcome, Failure> {
         self.lock().job.as_mut().expect("job").start = Some(start);
+        // A stored session may come from an older app whose skill has no clip review: the first
+        // message starts a new one at the chosen step (`bootstrap`).
+        let job = self.forget_session();
         match start {
             Start::Clips => {
                 self.emit(Event::Phase {
@@ -628,7 +631,6 @@ impl Inner {
                 if self.cancelled() {
                     return Ok(Outcome::rest(Phase::Idle));
                 }
-                let job = self.forget_session();
                 {
                     let mut st = self.lock();
                     let job = st.job.as_mut().expect("job");
@@ -1369,7 +1371,7 @@ mod tests {
     }
 
     #[test]
-    fn reopen_resumes_stored_session() {
+    fn reopen_on_the_moments_starts_a_new_session() {
         let mut env = Env::new(&[]);
         {
             let (p, rx) = env.pipeline();
@@ -1383,10 +1385,18 @@ mod tests {
         let events = until_rest(&rx);
         assert_eq!(last_phase(&events), Phase::Validating);
         assert!(events.iter().any(|e| matches!(e, Event::Moments(_))));
-        assert_eq!(env.claude_calls().len(), 1, "no new claude session");
+        assert_eq!(env.claude_calls().len(), 1, "no claude call before a message");
+        assert_eq!(load_session(&env.work()), None, "the stored session is forgotten");
         p.confirm_selection(vec![1, 3]).unwrap();
         until_rest(&rx);
-        assert_eq!(env.claude_calls()[1], "keep 1, 3|sess-1");
+        // The stored session may predate the skill's review step: a new one picks the VOD up.
+        assert_eq!(
+            env.claude_calls()[1..],
+            [
+                format!("/clips \"{}\" --gui --lang fr --start moments|", vod()),
+                "keep 1, 3|sess-1".to_owned(),
+            ]
+        );
     }
 
     #[test]
@@ -1593,17 +1603,22 @@ mod tests {
 
     #[test]
     fn crash_on_resume_keeps_the_session() {
-        let mut env = Env::new(&[("FAKE_CLAUDE", "fail")]);
+        let mut env = Env::new(&[("FAKE_CLAUDE", "fail_on_resume")]);
         env.set_clips(r#"{"moments":1,"clips":[]}"#);
-        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"alive"}"#).unwrap();
         let (p, rx) = choosing(&env);
         p.resume_job(Start::Moments).unwrap();
         until_rest(&rx);
         p.confirm_selection(vec![1]).unwrap();
         let events = until_rest(&rx);
         assert!(matches!(last_phase(&events), Phase::Failed(_)), "{events:?}");
-        assert_eq!(env.claude_calls(), ["keep 1|alive".to_owned()]);
-        assert_eq!(load_session(&env.work()), Some("alive".into()));
+        assert_eq!(
+            env.claude_calls(),
+            [
+                format!("/clips \"{}\" --gui --lang fr --start moments|", vod()),
+                "keep 1|sess-1".to_owned(),
+            ]
+        );
+        assert_eq!(load_session(&env.work()), Some("sess-1".into()));
     }
 
     #[test]
@@ -1656,20 +1671,21 @@ mod tests {
 
     #[test]
     fn dead_session_starts_a_fresh_one() {
-        let mut env = Env::new(&[("FAKE_CLAUDE", "no_session_on_resume")]);
+        let mut env = Env::new(&[("FAKE_CLAUDE", "dead_once")]);
         env.set_clips(r#"{"moments":1,"clips":[]}"#);
-        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"dead"}"#).unwrap();
         let (p, rx) = choosing(&env);
         p.resume_job(Start::Moments).unwrap();
         assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
         p.confirm_selection(vec![1]).unwrap();
         let events = until_rest(&rx);
         // The new session picks the VOD up at the moments, then gets the selection again.
+        let start = format!("/clips \"{}\" --gui --lang fr --start moments|", vod());
         assert_eq!(
             env.claude_calls(),
             [
-                "keep 1|dead".to_owned(),
-                format!("/clips \"{}\" --gui --lang fr --start moments|", vod()),
+                start.clone(),
+                "keep 1|sess-1".to_owned(),
+                start,
                 "keep 1|sess-1".to_owned(),
             ]
         );
@@ -1864,10 +1880,12 @@ mod tests {
     }
 
     #[test]
-    fn review_round_without_session_bootstraps_clips() {
+    fn review_round_bootstraps_clips_even_with_a_stored_session() {
         let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
         let mut env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
         env.set_clips(ONE_CLIP);
+        // Saved by an older app: its conversation knows a skill without the clip review.
+        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"old"}"#).unwrap();
         let (p, rx) = choosing(&env);
         p.resume_job(Start::Clips).unwrap();
         until_rest(&rx);
@@ -1882,6 +1900,33 @@ mod tests {
     }
 
     #[test]
+    fn dead_session_in_a_review_round_bootstraps_clips_and_resends() {
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let mut env = Env::new(&[("FAKE_CLAUDE", "dead_once"), ("FAKE_FIXTURE", turn1.as_str())]);
+        env.set_clips(ONE_CLIP);
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::Clips).unwrap();
+        until_rest(&rx);
+        p.send_message("Clip changes: [1] a.".into()).unwrap();
+        assert_eq!(last_phase(&until_rest(&rx)), Phase::Reviewing);
+        p.send_message("Clip changes: [1] b.".into()).unwrap();
+        let events = until_rest(&rx);
+        let start = format!("/clips \"{}\" --gui --lang fr --start clips|", vod());
+        assert_eq!(
+            env.claude_calls(),
+            [
+                start.clone(),
+                "Clip changes: [1] a.|sess-1".to_owned(),
+                start,
+                "Clip changes: [1] a.|sess-1".to_owned(),
+                "Clip changes: [1] b.|sess-1".to_owned(),
+            ]
+        );
+        assert_eq!(last_phase(&events), Phase::Reviewing);
+        assert_eq!(clips_events(&events).len(), 1, "{events:?}");
+    }
+
+    #[test]
     fn render_after_review_round_shows_clips_again() {
         let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
         let turn3 = path_str(&fixtures().join("stream_turn3.jsonl"));
@@ -1890,7 +1935,6 @@ mod tests {
             ("FAKE_FIXTURE_RESUME", turn1.as_str()),
         ]);
         env.set_clips(ONE_CLIP);
-        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"sess-1"}"#).unwrap();
         let (p, rx) = choosing(&env);
         p.resume_job(Start::Clips).unwrap();
         until_rest(&rx);
@@ -1902,8 +1946,10 @@ mod tests {
         let clips = log.rfind("clips").unwrap();
         assert!(render < clips, "{log}");
         let calls = env.claude_calls();
-        assert_eq!(calls.len(), 2, "{calls:?}");
-        assert!(calls[1].starts_with("Render done: "), "{calls:?}");
+        // The first resumed call is the review round (it renders), after the new session's start.
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert!(calls[0].ends_with("--start clips|"), "{calls:?}");
+        assert!(calls[2].starts_with("Render done: "), "{calls:?}");
         assert_eq!(clips_events(&events).len(), 1, "{events:?}");
         assert_eq!(done_events(&events), 0, "{events:?}");
         assert_eq!(last_phase(&events), Phase::Reviewing);
@@ -1915,7 +1961,6 @@ mod tests {
         let stopped = path_str(&fixtures().join("stream_edit_stopped.jsonl"));
         let mut env = Env::new(&[("FAKE_FIXTURE_RESUME", stopped.as_str())]);
         env.set_clips(ONE_CLIP);
-        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"sess-1"}"#).unwrap();
         let (p, rx) = choosing(&env);
         p.resume_job(Start::Clips).unwrap();
         until_rest(&rx);
