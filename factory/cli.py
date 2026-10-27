@@ -13,6 +13,7 @@ from .lang import tr
 from .media import FfmpegError, frame_sheets
 from .paths import WorkDir, local_path, open_path
 from .prepare import STEPS
+from . import output
 from .output import OutputError
 from .render import RenderError, render_clip
 from .schemas import Layout, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
@@ -81,6 +82,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--ids")
     s.add_argument("--open", action="store_true")
     s.add_argument("--dir", type=local_path, default=None)
+
+    s = sub.add_parser("clips", help="print the published clips of the VOD as JSON")
+    s.add_argument("vod")
+
+    s = sub.add_parser("retire", help="move published clips to previous/")
+    s.add_argument("vod")
+    s.add_argument("--except", dest="keep", default="")
+
+    s = sub.add_parser("retitle", help="apply a changed title/description to a published clip")
+    s.add_argument("vod")
+    s.add_argument("id", type=int)
 
     for name in ("extract", "render"):
         s = sub.add_parser(name)
@@ -217,6 +229,52 @@ def _cmd_render(args, wd: WorkDir) -> int:
             print(str(e), file=sys.stderr)
             failed += 1
     return 2 if failed else 0
+
+
+def _cmd_clips(args, wd: WorkDir) -> int:
+    # Machine-read by the app: JSON, never translated.
+    moments = 0
+    if wd.moments.exists():
+        moments = len(load_json(MomentList, wd.moments).moments)
+    clips = []
+    for i, c in sorted(output.load_rendered(wd).clips.items()):
+        title = description = ""
+        duration = 0.0
+        if wd.recipe(i).exists():
+            r = load_json(Recipe, wd.recipe(i))
+            title, description, duration = r.post_title, r.post_description, round(r.total(), 1)
+        clips.append({"id": i, "file": c.mp4, "title": title, "description": description, "duration": duration})
+    print(json.dumps({"moments": moments, "clips": clips}, ensure_ascii=False))
+    return 0
+
+
+def _cmd_retire(args, wd: WorkDir) -> int:
+    raw = [x.strip() for x in args.keep.split(",") if x.strip()]
+    if not all(x.isdigit() for x in raw):
+        print(tr("--except : des numéros de moment séparés par des virgules, ex. 1,3",
+                 "--except: comma-separated moment numbers, e.g. 1,3"), file=sys.stderr)
+        return 2
+    keep = {int(x) for x in raw}
+    try:
+        for i in sorted(output.load_rendered(wd).clips):
+            if i in keep:
+                continue
+            moved = output.retire(wd, i)
+            if moved:
+                print(f"retired {i}: {moved[0]}")
+    except OutputError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    return 0
+
+
+def _cmd_retitle(args, wd: WorkDir) -> int:
+    try:
+        print(f"clip {args.id}: {output.retitle(wd, args.id)}")
+    except OutputError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    return 0
 
 
 def _cmd_subs(args, wd: WorkDir) -> int:
@@ -364,7 +422,8 @@ _NO_VOD_COMMANDS = {"demo-render": _cmd_demo_render}
 COMMANDS = {"prepare": _cmd_prepare, "layouts": _cmd_layouts, "page": _cmd_page, "moments": _cmd_moments,
             "extract": _cmd_extract, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
             "retranscribe": _cmd_retranscribe, "cliptime": _cmd_cliptime, "frames": _cmd_frames,
-            "demo-snapshot": _cmd_demo_snapshot}
+            "demo-snapshot": _cmd_demo_snapshot, "clips": _cmd_clips, "retire": _cmd_retire,
+            "retitle": _cmd_retitle}
 
 
 _FORCE_STEPS = {"prepare": STEPS, "layouts": ["layouts"]}
