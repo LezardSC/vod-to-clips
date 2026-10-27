@@ -239,18 +239,39 @@ def _cmd_render(args, wd: WorkDir) -> int:
     return 2 if failed else 0
 
 
+def _clip_card(wd: WorkDir, i: int, snapshot: dict | None) -> tuple[str, str, float]:
+    """Title, description and duration of a published clip: from the snapshot of what was rendered when there is
+    one, else from the recipe on disk; a recipe that does not validate gives an empty card instead of an error."""
+    if snapshot is not None:
+        try:
+            r = Recipe.model_validate(snapshot)
+            return r.post_title, r.post_description, round(r.total(), 1)
+        except ValueError:
+            pass
+    if wd.recipe(i).exists():
+        try:
+            r = load_json(Recipe, wd.recipe(i))
+            return r.post_title, r.post_description, round(r.total(), 1)
+        except SchemaError:
+            pass
+    return "", "", 0.0
+
+
 def _cmd_clips(args, wd: WorkDir) -> int:
-    # Machine-read by the app: JSON, never translated.
+    # Machine-read by the app: JSON, never translated. Never fails on a bad file: the app needs the list to reopen.
     moments = 0
     if wd.moments.exists():
-        moments = len(load_json(MomentList, wd.moments).moments)
+        try:
+            moments = len(load_json(MomentList, wd.moments).moments)
+        except SchemaError:  # count the entries anyway when the file is JSON
+            try:
+                raw = json.loads(wd.moments.read_text(encoding="utf-8")).get("moments")
+                moments = len(raw) if isinstance(raw, list) else 0
+            except (OSError, ValueError, AttributeError):
+                moments = 0
     clips = []
     for i, c in sorted(output.load_rendered(wd).clips.items()):
-        title = description = ""
-        duration = 0.0
-        if wd.recipe(i).exists():
-            r = load_json(Recipe, wd.recipe(i))
-            title, description, duration = r.post_title, r.post_description, round(r.total(), 1)
+        title, description, duration = _clip_card(wd, i, c.recipe)
         clips.append({"id": i, "file": c.mp4, "title": title, "description": description, "duration": duration})
     print(json.dumps({"moments": moments, "clips": clips}, ensure_ascii=False))
     return 0

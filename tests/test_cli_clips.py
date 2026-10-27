@@ -5,7 +5,7 @@ import pytest
 from conftest import moment_dict, recipe_dict
 from factory import config
 from factory.cli import main
-from factory.output import load_rendered, publish
+from factory.output import load_rendered, publish, save_rendered
 from factory.paths import WorkDir
 from factory.schemas import Recipe
 
@@ -75,3 +75,44 @@ def test_retitle_renames_and_versions(wd, tmp_path, capsys):
 
 def test_retitle_unknown_id_exits_2(wd, tmp_path):
     assert _run(wd, tmp_path, "retitle", "7") == 2
+
+
+def test_clips_survives_invalid_recipe_and_moments(wd, tmp_path, capsys):
+    # A cancelled round can leave a recipe the editor wrote half-way: reopening must still list the clips.
+    _pub(wd, tmp_path, 1, "Un", end=9.0)
+    _pub(wd, tmp_path, 2, "Deux", end=6.0)
+    wd.recipe(1).write_text('{"moment_id": 1, "spans": "oops"}', encoding="utf-8")
+    wd.moments.write_text('{"moments": [{"id": 1}, {"id": 2}]}', encoding="utf-8")
+    assert _run(wd, tmp_path, "clips") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["moments"] == 2
+    # Card 1 comes from the snapshot of what was rendered, not from the broken recipe.
+    assert [(c["id"], c["title"], c["duration"]) for c in out["clips"]] == [(1, "Un", 8.0), (2, "Deux", 5.0)]
+
+
+def test_clips_without_snapshot_and_invalid_recipe_gives_empty_card(wd, tmp_path, capsys):
+    _pub(wd, tmp_path, 1, "Un")
+    rec = load_rendered(wd)
+    rec.clips[1] = rec.clips[1].model_copy(update={"recipe": None})
+    save_rendered(wd, rec)
+    wd.recipe(1).write_text("not json", encoding="utf-8")
+    wd.moments.write_text("not json", encoding="utf-8")
+    assert _run(wd, tmp_path, "clips") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["moments"] == 0
+    assert out["clips"][0]["title"] == "" and out["clips"][0]["duration"] == 0.0
+
+
+def test_retitle_snapshot_keeps_the_rendered_video_fields(wd, tmp_path, capsys):
+    # Only the title and description are applied: a span change made alongside still shows in diff and needs a render.
+    _pub(wd, tmp_path, 1, "A", data=b"old")
+    r = Recipe.model_validate(recipe_dict(moment_id=1, spans=[{"start": 2.0, "end": 9.0}], post_title="B",
+                                          post_description="New"))
+    wd.recipe(1).write_text(r.model_dump_json(), encoding="utf-8")
+    assert _run(wd, tmp_path, "retitle", "1") == 0
+    snap = load_rendered(wd).clips[1].recipe
+    assert snap["post_title"] == "B" and snap["post_description"] == "New"
+    assert snap["spans"][0]["start"] == 1.0
+    capsys.readouterr()
+    assert _run(wd, tmp_path, "diff", "1") == 0
+    assert "start: 1.00 -> 2.00" in capsys.readouterr().out

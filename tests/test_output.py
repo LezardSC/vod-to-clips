@@ -1,5 +1,8 @@
+import errno
 import json
+import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -97,9 +100,12 @@ def test_legacy_record_rebuilt_from_recipes(wd, tmp_path):
     wd.output_dir.mkdir(parents=True)
     mp4 = wd.output_dir / "01_le-titre-test.mp4"
     mp4.write_bytes(b"old")
+    wd.subs(1).write_text(json.dumps({"moment_id": 1, "censor": [2.0]}), encoding="utf-8")
     assert not wd.rendered.exists()
     c = load_rendered(wd).clips[1]
-    assert c.mp4 == str(mp4) and c.recipe is None
+    # The recipe on disk matches the file name, so it is the rendered one: it becomes the diff baseline.
+    assert c.mp4 == str(mp4) and c.recipe["post_title"] == "Le titre test" and c.recipe["spans"][0]["end"] == 9.0
+    assert c.subs == {"moment_id": 1, "censor": [2.0]}
     assert wd.rendered.exists()
 
 
@@ -112,3 +118,24 @@ def test_retire_locked_file_reports_it(wd, tmp_path, monkeypatch):
     monkeypatch.setattr(output.os, "replace", locked)
     with pytest.raises(OutputError, match="01_le-titre-test.mp4"):
         retire(wd, 1)
+
+
+def test_publish_across_drives(wd, tmp_path, monkeypatch):
+    # The work dir (app data) and the clips folder (Videos) are often on different drives: os.replace cannot cross.
+    real = os.replace
+
+    def volume(p):
+        return wd.output_dir in Path(p).resolve().parents
+
+    def same_volume_only(src, dst):
+        if volume(src) != volume(dst):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real(src, dst)
+
+    monkeypatch.setattr(output.os, "replace", same_volume_only)
+    _pub(wd, tmp_path, b"one")
+    out = _pub(wd, tmp_path, b"two")
+    assert out.read_bytes() == b"two"
+    assert (wd.output_dir / "previous" / "01_le-titre-test.v1.mp4").read_bytes() == b"one"
+    assert not list(wd.output_dir.glob(".*partial*"))
+    assert not (tmp_path / "clip.mp4").exists()
