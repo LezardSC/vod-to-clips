@@ -1,0 +1,52 @@
+from pathlib import Path
+
+import pytest
+
+AGENTS = Path(__file__).parents[1] / ".claude" / "agents"
+SKILL_PATH = Path(__file__).parents[1] / ".claude" / "skills" / "clips" / "SKILL.md"
+
+
+def test_no_channel_name_in_prompts():
+    for p in [*AGENTS.glob("*.md"), SKILL_PATH]:
+        assert "lezardsc" not in p.read_text(encoding="utf-8").lower(), p
+
+
+@pytest.mark.parametrize("name", ["clip-selector", "clip-editor", "subtitle-checker"])
+def test_viewer_text_follows_the_clip_language(name):
+    text = (AGENTS / f"{name}.md").read_text(encoding="utf-8")
+    assert "clip language" in text
+    assert "**French**" not in text and "— French," not in text  # no hard-coded output language
+    assert "French Twitch streamer" not in text
+
+
+def test_subtitle_checker_has_rules_for_both_languages():
+    text = (AGENTS / "subtitle-checker.md").read_text(encoding="utf-8")
+    assert text.count("### French") == 2 and text.count("### English") == 2  # rule 1 and rule 2
+
+
+def test_usage_says_lang_is_the_stream_language():
+    usage = (Path(__file__).parents[1] / "docs" / "USAGE.md").read_text(encoding="utf-8")
+    line = next(s for s in usage.splitlines() if "--lang fr" in s)
+    assert "transcribed" in line, line
+
+
+@pytest.mark.parametrize("name", ["clip-selector", "clip-editor"])
+def test_no_boundary_falls_mid_sentence(name):
+    # Streamers saw clips start or stop in the middle of a sentence.
+    text = (AGENTS / f"{name}.md").read_text(encoding="utf-8")
+    assert "never in the middle of a sentence" in text
+
+
+def test_clip_editor_may_join_passages_outside_the_moment():
+    text = (AGENTS / "clip-editor.md").read_text(encoding="utf-8")
+    assert "outside the moment's window" in text
+    assert "only what the streamer asked" in text
+
+
+@pytest.mark.parametrize("path", [*AGENTS.glob("*.md"), SKILL_PATH], ids=lambda p: p.stem)
+def test_only_factory_commands_and_no_transcript_filter(path):
+    # In the app only `uv run python -m factory` may run: `cd`, `jq` and `python -c` were denied
+    # and stopped the whole run.
+    text = path.read_text(encoding="utf-8")
+    assert "no `cd`" in text and "factory words" in text
+    assert "uv run python -c" not in text

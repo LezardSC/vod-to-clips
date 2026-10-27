@@ -1,0 +1,10 @@
+.venv/
+work/
+.superpowers/
+models/
+__pycache__/
+*.pyc
+.pytest_cache/
+.claude/worktrees/
+app/src-tauri/resources/
+dev/

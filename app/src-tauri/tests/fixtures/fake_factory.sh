@@ -1,0 +1,29 @@
+#!/bin/sh
+# Stands in for `uv run python -m factory` in the pipeline tests.
+# FAKE_FACTORY_LOG gets every argument of every call, one per line, then an `--` line.
+[ -n "$FAKE_FACTORY_LOG" ] && { printf '%s\n' "$@"; echo "FACTORY_LANG=$FACTORY_LANG"; echo "--"; } >> "$FAKE_FACTORY_LOG"
+case "$1" in
+  prepare)
+    if [ "$FAKE_FACTORY" = "sleep" ]; then
+      sleep 60 &
+      echo $! > "$FAKE_PID_FILE"
+      sleep 60
+    fi
+    echo "Transcription…" >&2
+    echo "VOD of 5 min, 3 chat messages."
+    echo "Work dir: $FAKE_WORK_DIR"
+    ;;
+  moments)
+    echo "Previewing moment 1/1…" >&2
+    cat "$FAKE_MOMENTS" || exit 2
+    ;;
+  render)
+    if [ "$FAKE_FACTORY" = "render_fail" ]; then
+      echo "clip 1: $FAKE_WORK_DIR/1.mp4"
+      echo "clip 3: subtitles: unknown word 12" >&2
+      exit 2
+    fi
+    echo "clip 1: $FAKE_WORK_DIR/1.mp4"
+    echo "clip 3: $FAKE_WORK_DIR/3.mp4"
+    ;;
+esac

@@ -1,0 +1,223 @@
+// Demo mode only: stands in for the Rust side, replaying a snapshot of one run (dev/demo/) under a scenario.
+import type { ClaudeStatus, Done, Failure, Phase, realApi, realOn } from "../api";
+import { t } from "../i18n";
+import type { Moment } from "../screens/validate";
+
+export type Scenario =
+  | "setup" | "setup-error" | "claude-missing" | "login"
+  | "vod" | "progress" | "validate" | "done" | "done-error"
+  | "failed-login" | "failed-quota" | "failed-claude" | "failed-factory";
+
+/** Dev bar labels, in bar order. */
+export const SCENARIOS: Record<Scenario, string> = {
+  setup: "Setup",
+  "setup-error": "Setup error",
+  "claude-missing": "No Claude",
+  login: "Login",
+  vod: "VOD",
+  progress: "Progress",
+  validate: "Validation",
+  done: "Done",
+  "done-error": "Done (failed)",
+  "failed-login": "Failed: login",
+  "failed-quota": "Failed: quota",
+  "failed-claude": "Failed: Claude",
+  "failed-factory": "Failed: factory",
+};
+
+/** demo.json: file paths are relative to the snapshot folder. */
+export type DemoData = { offset: number | null; moments: Moment[]; clips: string[] };
+export type DemoApi = typeof realApi;
+export type DemoOn = typeof realOn;
+
+type Handler = (payload: any) => void;
+type Emit = [event: string, payload: unknown];
+
+const FAILURES: Record<string, Failure> = {
+  "failed-login": { reason: "Login", message: "Claude Code is no longer logged in.", detail: null },
+  "failed-quota": {
+    reason: "Quota",
+    message: "Claude usage limit reached: try again later, the VOD will resume where it stopped.",
+    detail: "Claude AI usage limit reached|1761500000",
+  },
+  "failed-claude": { reason: "Claude", message: "Claude Code stopped midway.", detail: "exit code 1\nAPI Error: 529 Overloaded" },
+  "failed-factory": {
+    reason: "Factory",
+    message: "Preparing the VOD failed.",
+    detail: "Traceback (most recent call last):\n  File \"factory/prepare.py\", line 42\nFfmpegError: invalid data",
+  },
+};
+
+const NO_SNAPSHOT = "No demo snapshot: run `uv run python -m factory demo-snapshot <vod>` first.";
+const READY: ClaudeStatus = { kind: "Ready", auth_method: "claude.ai", subscription: "pro" };
+/** Scenarios that play a job on their own once the app reaches the VOD screen. */
+const AUTOPLAY: Scenario[] = [
+  "progress", "validate", "done", "done-error", "failed-login", "failed-quota", "failed-claude", "failed-factory",
+];
+
+export function joinPath(root: string, rel: string): string {
+  const sep = root.includes("\\") ? "\\" : "/";
+  return `${root.replace(/[\\/]+$/, "")}${sep}${rel.split("/").join(sep)}`;
+}
+
+export function createDemo(opts: {
+  scenario: Scenario;
+  root: string;
+  load: () => Promise<DemoData>;
+  stepMs: number;
+}): { api: DemoApi; on: DemoOn } {
+  const { scenario, root, stepMs } = opts;
+  const handlers = new Map<string, Set<Handler>>();
+  let phase: Phase = { kind: "Idle" };
+  let statusCalls = 0;
+  let setupCalls = 0;
+  let ready = false;
+  /** The next Claude check says "not logged in" once: the login scenario, or after a Login failure. */
+  let loggedOut = scenario === "login";
+  let lang: string | null = null;
+  let data: DemoData | null = null;
+  /** Bumped by cancelJob: a sequence started before it stops emitting. */
+  let generation = 0;
+
+  const emit = (event: string, payload: unknown) => {
+    if (event === "phase") phase = (payload as { phase: Phase }).phase;
+    for (const h of handlers.get(event) ?? []) h(payload);
+  };
+  const pause = () => new Promise<void>((resolve) => setTimeout(resolve, stepMs));
+  const play = async (steps: Emit[], run = generation) => {
+    for (const [event, payload] of steps) {
+      await pause();
+      if (run !== generation) return;
+      emit(event, payload);
+    }
+  };
+  const busy = (kind: Phase["kind"], b = true): Emit => ["phase", { phase: { kind }, busy: b }];
+  const rooted = (rel: string | null) => (rel ? joinPath(root, rel) : null);
+
+  async function loaded(): Promise<DemoData | null> {
+    if (!data) data = await opts.load().catch(() => null);
+    return data;
+  }
+
+  const momentsEvent = (d: DemoData): Emit => [
+    "moments",
+    { moments: d.moments.map((m) => ({ ...m, preview: rooted(m.preview), still: rooted(m.still), debug: rooted(m.debug) })) },
+  ];
+
+  async function job(): Promise<void> {
+    const run = generation;
+    await play([busy("Preparing")], run);
+    const failure = FAILURES[scenario];
+    if (failure) {
+      // main.ts runs the Claude check again after a Login failure: show it the login screen.
+      if (failure.reason === "Login") loggedOut = true;
+      return play([["phase", { phase: { kind: "Failed", data: failure }, busy: false }]], run);
+    }
+    const d = await loaded();
+    if (!d) {
+      const data: Failure = { reason: "Factory", message: NO_SNAPSHOT, detail: null };
+      return play([["phase", { phase: { kind: "Failed", data }, busy: false }]], run);
+    }
+    await play([
+      ["progress", "Transcribing the audio…"],
+      busy("Selecting"),
+      ["step", "Select"],
+      ["say", "Reading the timeline and looking for the best moments."],
+    ], run);
+    if (scenario === "progress") return;
+    // Like the real app: zero moments ends the job with the "no moment" sentence.
+    const end: Emit[] = d.moments.length
+      ? [busy("Validating", false)]
+      : [["done", { ok: true, message: t("noMoments"), files: [] }], busy("Done", false)];
+    await play([["step", "Layouts"], momentsEvent(d), ...end], run);
+  }
+
+  async function confirm(ids: number[]): Promise<void> {
+    const run = generation;
+    await play([
+      busy("Editing"),
+      ["step", "Edit"],
+      ["say", "Editing the clips."],
+      ["step", "Subtitles"],
+      busy("Rendering"),
+      ["progress", "clip 1: rendering…"],
+    ], run);
+    const clips = data?.clips ?? [];
+    const done: Done =
+      scenario === "done-error"
+        ? { ok: false, message: "Rendering clip 1 failed.", files: [] }
+        : {
+            ok: true,
+            message: `${ids.length} clip(s) ready`,
+            files: clips.length ? clips.map((c) => joinPath(root, c)) : ids.map((i) => `clip ${i}`),
+          };
+    await play([["done", done]], run);
+  }
+
+  async function autoplay(): Promise<void> {
+    await job();
+    const first = data?.moments[0];
+    if ((scenario === "done" || scenario === "done-error") && phase.kind === "Validating" && first) {
+      await confirm([first.id]);
+    }
+  }
+
+  const api: DemoApi = {
+    claudeStatus: async () => {
+      statusCalls += 1;
+      if (statusCalls === 1 && scenario === "claude-missing") return { kind: "Missing" };
+      if (loggedOut) {
+        loggedOut = false;
+        return { kind: "NotLoggedIn" };
+      }
+      if (!ready) {
+        ready = true;
+        emit("quota", { five_hour: 0.32, seven_day: 0.11 });
+        if (AUTOPLAY.includes(scenario)) setTimeout(() => void autoplay(), stepMs);
+      }
+      return READY;
+    },
+    openClaudeLogin: async () => {},
+    runSetup: async () => {
+      setupCalls += 1;
+      if (scenario === "setup") {
+        await play([
+          ["setup_progress", { step: "DownloadFfmpeg", fraction: 0.3 }],
+          ["setup_progress", { step: "SyncPython", fraction: 0.6 }],
+        ]);
+        return new Promise<void>(() => {}); // the install screen stays
+      }
+      if (scenario === "setup-error" && setupCalls === 1) {
+        await play([["setup_progress", { step: "DownloadFfmpeg", fraction: 0.3 }]]);
+        throw "Downloading the tools failed.\ncurl: (6) Could not resolve host: github.com";
+      }
+      await play([["setup_progress", { step: "SyncPython", fraction: 1 }]]);
+    },
+    startJob: () => job(),
+    sendMessage: async () => {
+      const reply: Emit = ["say", "OK, I adjusted the moments."];
+      if (phase.kind === "Validating" && data) {
+        return play([busy("Validating"), reply, momentsEvent(data), busy("Validating", false)]);
+      }
+      await play([reply, busy(phase.kind, false)]);
+    },
+    confirmSelection: (ids) => confirm(ids),
+    cancelJob: async () => {
+      generation += 1;
+      emit("phase", { phase: { kind: "Idle" }, busy: false });
+    },
+    getLang: async () => lang,
+    setLang: async (l) => {
+      lang = l;
+    },
+    openOutput: async () => {},
+  };
+
+  const on = (async <T>(event: string, handler: (payload: T) => void) => {
+    if (!handlers.has(event)) handlers.set(event, new Set());
+    handlers.get(event)!.add(handler);
+    return () => void handlers.get(event)!.delete(handler);
+  }) as DemoOn;
+
+  return { api, on };
+}

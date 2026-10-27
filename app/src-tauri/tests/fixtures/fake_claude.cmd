@@ -1,0 +1,34 @@
+@echo off
+rem Stands in for `claude` in the runner tests. FAKE_CLAUDE picks the behaviour.
+rem FAKE_ARGS_LOG gets one line per call: the prompt, then the resumed session if any,
+rem written by FAKE_ARGV_LOGGER (examples/argv_log.rs) from %* as npm's shim passes it to node.
+rem A resumed call (`-r`) prints FAKE_FIXTURE_RESUME when set.
+chcp 65001 >nul
+setlocal
+set "fixture=%FAKE_FIXTURE%"
+set "resume="
+:args
+if "%~1"=="" goto done_args
+if "%~1"=="-r" (
+  set "resume=%~2"
+  if defined FAKE_FIXTURE_RESUME set "fixture=%FAKE_FIXTURE_RESUME%"
+)
+shift
+goto args
+:done_args
+if defined FAKE_ARGS_LOG "%FAKE_ARGV_LOGGER%" %*
+if "%FAKE_CLAUDE%"=="no_session_on_resume" if defined resume (
+  echo No conversation found with session ID: %resume% 1>&2
+  exit /b 1
+)
+if "%FAKE_CLAUDE%"=="fail" (
+  echo boom 1>&2
+  exit /b 3
+)
+if "%FAKE_CLAUDE%"=="sleep" (
+  rem A grandchild that keeps stdout open: cancel must kill the whole tree.
+  start /b "" ping -n 60 127.0.0.1
+  ping -n 60 127.0.0.1 >nul
+  exit /b 0
+)
+type "%fixture%"

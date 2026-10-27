@@ -1,0 +1,138 @@
+import pytest
+
+from factory import config
+from factory.schemas import Span, SpeakerSpan, SubFix, SubtitleEdits
+from factory.subtitles import _ass_color, apply_edits, build_ass, censor_word, glue_elisions, shown_words
+from factory.transcript import Word
+
+
+def words_at(times):
+    return [Word(t, t + 0.4, f" w{t}", 0.9) for t in times]
+
+
+def test_ass_subtitles_content_speech_with_its_own_highlight(tmp_path):
+    speakers = [SpeakerSpan(start=0, end=5, speaker="streamer"), SpeakerSpan(start=5, end=10, speaker="content")]
+    ass = build_ass(words_at([1, 2, 6, 7]), speakers, [Span(start=0, end=10)], tmp_path / "s.ass", language="fr").read_text(encoding="utf-8")
+    lines = {w: next(line for line in ass.splitlines() if "w%d" % w in line) for w in (1, 6)}
+    assert config.SUB_HIGHLIGHT_CONTENT != config.SUB_HIGHLIGHT
+    assert _ass_color(config.SUB_HIGHLIGHT) in lines[1] and _ass_color(config.SUB_HIGHLIGHT_CONTENT) not in lines[1]
+    assert _ass_color(config.SUB_HIGHLIGHT_CONTENT) in lines[6] and _ass_color(config.SUB_HIGHLIGHT) not in lines[6]
+    assert "PlayResY: 1920" in ass and f"\\pos({config.SUB_POS[0]},{config.SUB_POS[1]})" in ass
+
+
+def test_ass_all_words_without_labels(tmp_path):
+    ass = build_ass(words_at([1, 6]), [], [Span(start=0, end=10)], tmp_path / "s.ass", language="fr").read_text(encoding="utf-8")
+    assert "w1" in ass and "w6" in ass
+
+
+def test_ass_highlights_current_word_and_maps_cut_time(tmp_path):
+    spans = [Span(start=0, end=3), Span(start=10, end=13)]
+    ass = build_ass(words_at([1, 5, 11]), [], spans, tmp_path / "s.ass", language="fr").read_text(encoding="utf-8")
+    assert "w5" not in ass                    # inside the cut
+    assert "0:00:04.00" in ass                # word at 11 s lands at 4 s in the output
+    assert "&H0000E0FF&" in ass               # #FFE000 in ASS BGR
+
+
+def test_ass_lines_are_short(tmp_path):
+    ws = [Word(i * 0.3, i * 0.3 + 0.25, f" mot{i}", 0.9) for i in range(10)]
+    ass = build_ass(ws, [], [Span(start=0, end=5)], tmp_path / "s.ass", language="fr").read_text(encoding="utf-8")
+    events = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+    assert len(events) == 10
+    for e in events:
+        text = e.split(",", 9)[9]
+        plain = "".join(part.split("}")[-1] for part in text.split("{"))
+        assert len(plain.split()) <= 3
+
+
+def test_subtitle_line_middle_sits_at_60_percent_from_the_bottom():
+    # SUB_POS anchors the bottom of the line; the owner wants its middle at 60 % of the height.
+    middle = config.SUB_POS[1] - config.SUB_SIZE / 2
+    assert abs((config.OUT_H - middle) / config.OUT_H - 0.60) < 0.01
+
+
+def test_censor_word_keeps_first_letter_and_punctuation():
+    assert censor_word(" violer,") == " v*****,"
+    assert censor_word("Viol") == "V***"
+
+
+def test_sensitive_words_are_censored_automatically(tmp_path):
+    ws = [Word(1, 1.4, " violer", 0.9), Word(1.5, 1.9, " violet", 0.9), Word(2, 2.4, " violon", 0.9)]
+    ass = build_ass(ws, [], [Span(start=0, end=5)], tmp_path / "s.ass", language="fr").read_text(encoding="utf-8")
+    assert "violer" not in ass and "v*****" in ass
+    assert "violet" in ass and "violon" in ass
+
+
+def test_edits_fix_and_censor_words(tmp_path):
+    edits = SubtitleEdits(moment_id=1, fixes=[SubFix(at=2, text="bonjour")], censor=[3])
+    ws = apply_edits(words_at([1, 2, 3]), edits, language="fr")
+    assert [w.word.strip() for w in ws] == ["w1", "bonjour", "w*"]
+    ass = build_ass(words_at([1, 2, 3]), [], [Span(start=0, end=5)], tmp_path / "s.ass", edits, language="fr").read_text(encoding="utf-8")
+    assert "bonjour" in ass and "w2" not in ass and " w3" not in ass
+
+
+def test_edit_matching_no_word_is_an_error(monkeypatch):
+    with pytest.raises(ValueError, match="^no word starts at 7.00"):
+        apply_edits(words_at([1, 2]), SubtitleEdits(moment_id=1, fixes=[SubFix(at=7, text="x")]), language="fr")
+    monkeypatch.setenv("FACTORY_LANG", "fr")  # wrapped in a French sentence by render/check: no English inside
+    with pytest.raises(ValueError, match="^aucun mot ne commence à 7.00"):
+        apply_edits(words_at([1, 2]), SubtitleEdits(moment_id=1, fixes=[SubFix(at=7, text="x")]), language="fr")
+
+
+def test_shown_words_are_all_words_inside_spans():
+    ws = shown_words(words_at([1, 4, 6, 12]), [Span(start=0, end=3), Span(start=4.5, end=20)])
+    assert [w.start for w in ws] == [1, 6, 12]
+
+
+def test_a_line_never_mixes_the_two_voices(tmp_path):
+    speakers = [SpeakerSpan(start=0, end=2.5, speaker="content")]
+    ass = build_ass(words_at([1, 2, 3]), speakers, [Span(start=0, end=10)], tmp_path / "s.ass", language="fr").read_text(encoding="utf-8")
+    assert not any("w2" in line and "w3" in line for line in ass.splitlines())
+
+
+def test_edits_can_drop_a_word_merged_into_the_previous_fix():
+    edits = SubtitleEdits(moment_id=1, fixes=[SubFix(at=1, text="scoubidou")], drop=[2])
+    assert [w.word.strip() for w in apply_edits(words_at([1, 2, 3]), edits, language="fr")] == ["scoubidou", "w3"]
+
+
+def test_fix_stays_on_screen_over_dropped_word():
+    edits = SubtitleEdits(moment_id=1, fixes=[SubFix(at=1, text="scoubidou")], drop=[2])
+    first = apply_edits(words_at([1, 2, 3]), edits, language="fr")[0]
+    assert first.end == 2.4
+
+
+def test_words_outside_every_speaker_span_count_as_streamer(tmp_path):
+    # "start ten seconds earlier": the added seconds are not covered by the selector's labels.
+    speakers = [SpeakerSpan(start=10, end=20, speaker="content")]
+    ass = build_ass(words_at([2, 12]), speakers, [Span(start=0, end=20)], tmp_path / "s.ass", language="fr").read_text(encoding="utf-8")
+    assert _ass_color(config.SUB_HIGHLIGHT) in next(line for line in ass.splitlines() if "w2" in line)
+
+
+def test_voice_track_ignores_speaker_labels(tmp_path):
+    from factory.paths import WorkDir
+    from factory.subtitles import speakers_for
+    vod = tmp_path / "2026-10-20_x.mp4"
+    vod.write_bytes(b"")
+    wd = WorkDir(vod, root=tmp_path / "w")
+    labels = [SpeakerSpan(start=0, end=5, speaker="content")]
+    assert speakers_for(wd, labels) == labels
+    wd.mark_done("transcribe", source="voice")
+    assert speakers_for(wd, labels) == []
+
+
+def test_elisions_are_never_split_across_cues(tmp_path):
+    ws = [Word(1, 1.1, " pour", 0.9), Word(1.1, 1.2, " l'", 0.9), Word(1.2, 1.6, " extrême", 0.9),
+          Word(2, 2.1, " j", 0.9), Word(2.1, 2.2, "'ai", 0.9), Word(2.3, 2.6, " peut", 0.9), Word(2.6, 2.9, "-être", 0.9)]
+    assert [w.word for w in glue_elisions(ws)] == [" pour", " l'extrême", " j'ai", " peut-être"]
+    ass = build_ass(ws, [], [Span(start=0, end=5)], tmp_path / "s.ass", language="fr").read_text(encoding="utf-8")
+    assert "l'extrême" in ass and "j'ai" in ass and "l'}" not in ass and "j}" not in ass
+
+
+@pytest.mark.parametrize("lang,word,censored", [
+    ("fr", "violer", True), ("fr", "rape", False),
+    ("en", "rape", True), ("en", "raped", True), ("en", "suicidal", True), ("en", "nazis", True),
+    ("en", "porn", True), ("en", "cocaine", True), ("en", "pedophile", True),
+    ("en", "therapist", False), ("en", "grape", False), ("en", "scrape", False), ("en", "violer", False),
+])
+def test_automatic_censor_follows_the_vod_language(lang, word, censored):
+    out = apply_edits([Word(1.0, 1.2, f" {word}", 0.9)], None, language=lang)
+    assert (out[0].word.strip() != word) == censored

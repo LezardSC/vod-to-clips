@@ -1,0 +1,38 @@
+import re
+
+from conftest import FIXTURES
+
+SKILL = (FIXTURES.parent.parent / ".claude" / "skills" / "clips" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_skill_commands_match_the_app_allowlist():
+    # The app pre-approves only `uv run python -m factory ...` (claude.rs ALLOWED_TOOLS): a command
+    # with an env prefix would be refused in the headless --gui session.
+    for block in re.findall(r"```bash\n(.*?)```", SKILL, re.S):
+        for line in block.strip().splitlines():
+            assert line.startswith("uv run python -m factory "), line
+
+
+def test_factory_lang_prefix_is_for_the_terminal_only():
+    rule = next(s for s in SKILL.split(". ") if "FACTORY_LANG=fr" in s)
+    assert "not in `--gui`" in rule, rule
+
+
+def test_skill_passes_the_clip_language():
+    assert "Clip language:" in SKILL
+    for agent in ("clip-selector", "clip-editor", "subtitle-checker"):
+        dispatches = [m.group() for m in re.finditer(rf"[Dd]ispatch (the )?`{agent}`[^.]*", SKILL)]
+        assert dispatches, agent
+        assert all("clip language" in d for d in dispatches), dispatches
+    assert "stay in the language of the VOD, which the agents handle" not in SKILL
+
+
+def test_gui_turns_show_only_one_final_message():
+    # The app showed Claude's narration between tool calls ("I check the moments, then...").
+    assert "write no text between tool calls" in SKILL
+
+
+def test_change_times_are_read_against_the_watched_preview():
+    # Moving a start first, then applying "cut at 0:32" from the new start, cut endings nobody asked about.
+    assert "the preview the streamer watched" in SKILL
+    assert "Never shorten, lengthen or move a boundary the streamer did not ask about" in SKILL

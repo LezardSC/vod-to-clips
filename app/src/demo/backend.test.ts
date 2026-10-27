@@ -1,0 +1,221 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDemo, joinPath, type DemoData, type Scenario } from "./backend";
+
+const DATA: DemoData = {
+  offset: null,
+  moments: [
+    {
+      id: 1, type: "joke_pause", type_label: "Blague", hook: "h", summary: "s", excerpt: "e", start: 1, end: 2,
+      when: "0:01", low_confidence: false, preview: "out/_validation/previews/1.mp4",
+      still: "out/_validation/stills/1.png", debug: null,
+    },
+  ],
+  clips: [],
+};
+
+const EVENTS = ["phase", "step", "say", "progress", "quota", "moments", "done", "setup_progress"];
+
+async function start(scenario: Scenario, data: DemoData | null = DATA) {
+  const events: [string, any][] = [];
+  const demo = createDemo({
+    scenario,
+    root: "C:\\demo",
+    load: () => (data ? Promise.resolve(data) : Promise.reject(404)),
+    stepMs: 0,
+  });
+  for (const name of EVENTS) await demo.on(name, (p) => events.push([name, p]));
+  return { demo, events };
+}
+
+/** The app's startup: setup, then the Claude check until Ready; then the autoplay runs. */
+async function boot(scenario: Scenario, data: DemoData | null = DATA) {
+  const s = await start(scenario, data);
+  const setup = s.demo.api.runSetup();
+  await vi.runAllTimersAsync();
+  await setup;
+  await s.demo.api.claudeStatus();
+  await vi.runAllTimersAsync();
+  return s;
+}
+
+const phases = (events: [string, any][]) => events.filter(([n]) => n === "phase").map(([, p]) => p);
+const kinds = (events: [string, any][]) => phases(events).map((p) => p.phase.kind);
+const tail = <T>(xs: T[]): T => xs[xs.length - 1];
+const last = (events: [string, any][], name: string) => tail(events.filter(([n]) => n === name))?.[1];
+
+describe("demo backend", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("validate_autoplays_to_validation_with_rooted_paths", async () => {
+    const { events } = await boot("validate");
+    expect(kinds(events)).toEqual(["Preparing", "Selecting", "Validating"]);
+    expect(tail(phases(events)).busy).toBe(false);
+    expect(last(events, "moments").moments[0].preview).toBe("C:\\demo\\out\\_validation\\previews\\1.mp4");
+    expect(last(events, "moments").moments[0].debug).toBeNull();
+    expect(events.map(([n]) => n)).toContain("quota");
+  });
+
+  it("vod_stays_on_the_vod_screen", async () => {
+    const { events } = await boot("vod");
+    expect(kinds(events)).toEqual([]);
+  });
+
+  it("progress_stops_while_selecting", async () => {
+    const { events } = await boot("progress");
+    expect(tail(phases(events))).toEqual({ phase: { kind: "Selecting" }, busy: true });
+    expect(events.map(([n]) => n)).not.toContain("moments");
+  });
+
+  it("failed_quota_reports_a_quota_failure", async () => {
+    const { events } = await boot("failed-quota");
+    expect(tail(phases(events)).phase).toMatchObject({ kind: "Failed", data: { reason: "Quota" } });
+  });
+
+  it("failed_login_has_no_detail", async () => {
+    const { events } = await boot("failed-login");
+    expect(tail(phases(events)).phase.data).toMatchObject({ reason: "Login", detail: null });
+  });
+
+  it("failed_login_then_goes_through_the_login_screen", async () => {
+    // main.ts re-runs claudeReady() on a Login failure: it must stop on NotLoggedIn, not bounce to the VOD screen.
+    const { demo } = await boot("failed-login");
+    expect((await demo.api.claudeStatus()).kind).toBe("NotLoggedIn");
+    expect((await demo.api.claudeStatus()).kind).toBe("Ready");
+  });
+
+  it("missing_snapshot_fails_with_the_snapshot_hint", async () => {
+    const { events } = await boot("validate", null);
+    const failed = tail(phases(events)).phase;
+    expect(failed).toMatchObject({ kind: "Failed", data: { reason: "Factory" } });
+    expect(failed.data.message).toContain("demo-snapshot");
+  });
+
+  it("start_job_without_snapshot_resolves_and_fails", async () => {
+    const { demo, events } = await start("vod", null);
+    const job = demo.api.startJob("x.mp4", null);
+    await vi.runAllTimersAsync();
+    await expect(job).resolves.toBeUndefined();
+    expect(tail(phases(events)).phase.kind).toBe("Failed");
+  });
+
+  it("setup_error_rejects_once_then_resolves", async () => {
+    const { demo } = await start("setup-error");
+    const first = demo.api.runSetup();
+    const caught = first.then(() => "", (e) => String(e));
+    await vi.runAllTimersAsync();
+    expect((await caught).split("\n")).toHaveLength(2);
+    const second = demo.api.runSetup();
+    await vi.runAllTimersAsync();
+    await expect(second).resolves.toBeUndefined();
+  });
+
+  it("setup_never_finishes", async () => {
+    const { demo, events } = await start("setup");
+    let done = false;
+    void demo.api.runSetup().then(() => (done = true));
+    await vi.runAllTimersAsync();
+    expect(done).toBe(false);
+    expect(events.filter(([n]) => n === "setup_progress").map(([, p]) => p.fraction)).toEqual([0.3, 0.6]);
+  });
+
+  it("login_is_not_logged_in_then_ready", async () => {
+    const { demo } = await start("login");
+    expect((await demo.api.claudeStatus()).kind).toBe("NotLoggedIn");
+    await demo.api.openClaudeLogin();
+    expect((await demo.api.claudeStatus()).kind).toBe("Ready");
+  });
+
+  it("claude_missing_then_ready", async () => {
+    const { demo } = await start("claude-missing");
+    expect((await demo.api.claudeStatus()).kind).toBe("Missing");
+    expect((await demo.api.claudeStatus()).kind).toBe("Ready");
+  });
+
+  it("chat_in_validation_refreshes_moments", async () => {
+    const { demo, events } = await boot("validate");
+    events.length = 0;
+    const sent = demo.api.sendMessage("keep 1");
+    await vi.runAllTimersAsync();
+    await sent;
+    expect(events.map(([n, p]) => (n === "phase" ? `${p.phase.kind}:${p.busy}` : n))).toEqual([
+      "Validating:true", "say", "moments", "Validating:false",
+    ]);
+  });
+
+  it("confirm_renders_then_done_lists_clips", async () => {
+    const { demo, events } = await boot("validate", { ...DATA, clips: ["out/01_a.mp4"] });
+    const confirmed = demo.api.confirmSelection([1]);
+    await vi.runAllTimersAsync();
+    await confirmed;
+    expect(kinds(events).slice(-2)).toEqual(["Editing", "Rendering"]);
+    expect(last(events, "done")).toMatchObject({ ok: true, files: ["C:\\demo\\out\\01_a.mp4"] });
+  });
+
+  it("done_autoplays_to_the_done_screen", async () => {
+    const { events } = await boot("done");
+    expect(last(events, "done")).toMatchObject({ ok: true, files: ["clip 1"] });
+  });
+
+  it("done_error_ends_with_a_failed_done", async () => {
+    const { events } = await boot("done-error");
+    expect(last(events, "done").ok).toBe(false);
+  });
+
+  it("cancel_goes_idle", async () => {
+    const { demo, events } = await boot("validate");
+    await demo.api.cancelJob();
+    expect(tail(phases(events))).toEqual({ phase: { kind: "Idle" }, busy: false });
+  });
+
+  it("cancel_stops_a_sequence_still_playing", async () => {
+    const { demo, events } = await start("vod");
+    const job = demo.api.startJob("x.mp4", null);
+    await vi.advanceTimersByTimeAsync(0);
+    await demo.api.cancelJob();
+    await vi.runAllTimersAsync();
+    await job;
+    expect(tail(phases(events))).toEqual({ phase: { kind: "Idle" }, busy: false });
+    expect(events.map(([n]) => n)).not.toContain("moments");
+  });
+
+  it("cancel_during_render_stops_before_done", async () => {
+    const { demo, events } = await boot("validate");
+    const confirmed = demo.api.confirmSelection([1]);
+    await vi.advanceTimersByTimeAsync(0);
+    await demo.api.cancelJob();
+    await vi.runAllTimersAsync();
+    await confirmed;
+    expect(tail(phases(events)).phase.kind).toBe("Idle");
+    expect(events.map(([n]) => n)).not.toContain("done");
+  });
+
+  it.each(["done", "done-error", "validate"] as Scenario[])("zero_moments_end_like_the_real_app_%s", async (scenario) => {
+    const { events } = await boot(scenario, { ...DATA, moments: [] });
+    expect(last(events, "moments").moments).toEqual([]);
+    expect(last(events, "done")).toMatchObject({ ok: true, files: [] });
+    expect(last(events, "done").message).toContain("No moment");
+    expect(tail(phases(events))).toEqual({ phase: { kind: "Done" }, busy: false });
+  });
+
+  it("unsubscribe_stops_the_handler", async () => {
+    const demo = createDemo({ scenario: "vod", root: "C:\\demo", load: () => Promise.resolve(DATA), stepMs: 0 });
+    const seen: unknown[] = [];
+    const off = await demo.on("phase", (p) => seen.push(p));
+    off();
+    await demo.api.cancelJob();
+    expect(seen).toEqual([]);
+  });
+
+  it("lang_is_kept_in_memory", async () => {
+    const { demo } = await start("vod");
+    expect(await demo.api.getLang()).toBeNull();
+    await demo.api.setLang("en");
+    expect(await demo.api.getLang()).toBe("en");
+  });
+
+  it("join_path_uses_the_root_separator", () => {
+    expect(joinPath("C:\\demo", "out/a.mp4")).toBe("C:\\demo\\out\\a.mp4");
+    expect(joinPath("/home/x/demo", "out/a.mp4")).toBe("/home/x/demo/out/a.mp4");
+  });
+});

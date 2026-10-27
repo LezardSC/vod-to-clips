@@ -1,0 +1,66 @@
+# Runs the offline test suites on every push and pull request. Windows, like the app's users: the
+# renderer needs the Windows fonts. The layout tests need the private fixtures repo and skip here.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+env:
+  YUNET_URL: "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+  YUNET_SHA256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+
+jobs:
+  python:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install ffmpeg
+        run: choco install ffmpeg -y --no-progress
+
+      - name: Fetch face detection model
+        run: |
+          New-Item -ItemType Directory -Force models | Out-Null
+          $onnx = "models/face_detection_yunet_2023mar.onnx"
+          Invoke-WebRequest $env:YUNET_URL -OutFile $onnx
+          if ((Get-FileHash $onnx -Algorithm SHA256).Hash -ne $env:YUNET_SHA256) { throw "yunet sha256 mismatch" }
+
+      - run: uv sync
+
+      - run: uv run pytest -q -m "not realvod and not slow and not gpu"
+
+  app:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - run: npm ci
+
+      - run: npm test
+
+      - run: cargo test
+        working-directory: app/src-tauri

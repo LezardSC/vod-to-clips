@@ -1,0 +1,54 @@
+body {
+  margin: 0;
+  padding: 1rem;
+  font-family: system-ui, sans-serif;
+  background: #f6f6f6;
+  color: #0f0f0f;
+}
+
+header { display: flex; justify-content: space-between; align-items: baseline; }
+h1 { margin: 0; font-size: 1.3rem; }
+#quota { font-size: 0.8rem; color: #555; }
+.banner { background: #fde8e8; border: 1px solid #c33; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.banner pre { white-space: pre-wrap; font-size: 0.75rem; }
+.note { font-size: 0.9rem; color: #444; }
+.steps li { color: #999; }
+.steps li.past { color: #2a7; }
+.steps li.current { color: #000; font-weight: bold; }
+.moment { background: #fff; border: 1px solid #ddd; padding: 0.5rem; margin-bottom: 0.75rem; }
+.moment .media { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-start; margin: 0.25rem 0; }
+/* Wide enough that the control bar is a thin strip under the picture. */
+.moment video { flex: 1 1 320px; max-width: 400px; min-width: 0; display: block; background: #000; }
+.moment .still { height: 225px; width: auto; border: 1px solid #ddd; }
+.moment textarea { flex: 1 1 160px; align-self: stretch; min-height: 4rem; font: inherit; resize: vertical; }
+.moment blockquote { margin: 0.25rem 0; color: #555; }
+.warn { color: #a60; font-weight: bold; }
+.empty { font-style: italic; }
+.notice { background: #e6f4ea; border: 1px solid #2a7; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.notice p { margin: 0; font-weight: bold; }
+.notice details { margin-top: 0.25rem; font-size: 0.9rem; }
+.notice details p { font-weight: normal; }
+/* Validating moves on to editing; asking for changes stays here: two colors for two outcomes. */
+#validate { background: #2a7; color: #fff; border: 1px solid #1d5; padding: 0.3rem 0.8rem; }
+#validate.changes { background: #2563c9; border-color: #1c4c9c; }
+#validate:disabled { background: #bbb; border-color: #aaa; }
+.chat .log { max-height: 10rem; overflow-y: auto; }
+.chat .pending { margin: 0.25rem 0; font-style: italic; color: #2a7; }
+.chat form { display: flex; gap: 0.5rem; position: sticky; bottom: 0; background: #f6f6f6; padding: 0.5rem 0; }
+.chat input { flex: 1; }
+
+/* Something runs: a small spinning ring after the text, so a long step does not look frozen. */
+.waiting::after {
+  content: "";
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-left: 0.5em;
+  vertical-align: -0.1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .waiting::after { animation-duration: 3s; } }

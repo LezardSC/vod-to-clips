@@ -1,0 +1,41 @@
+[project]
+name = "factory"
+version = "0.2.0"
+description = "VOD to Clips: turns Twitch VODs into vertical clips"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pydantic>=2.7",
+    "numpy",
+    "scipy",
+    "opencv-python>=4.10",
+    "pillow",
+    "faster-whisper>=1.1",
+]
+
+[project.optional-dependencies]
+# GPU transcription; only installed when an NVIDIA GPU is available (`uv sync --extra cuda`).
+cuda = [
+    "nvidia-cublas-cu12>=12.9.2.10",
+    "nvidia-cudnn-cu12>=9,<10",
+]
+
+[project.scripts]
+factory = "factory.cli:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["uv_build>=0.13.4,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: loads ML models or processes long media",
+    "gpu: needs the NVIDIA GPU",
+    "realvod: needs the real test VOD or network access",
+]

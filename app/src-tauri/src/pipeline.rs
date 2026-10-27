@@ -1,0 +1,1521 @@
+//! Drives one VOD through `factory prepare`, the `/clips --gui` conversation and `factory render`.
+//!
+//! Rust runs the long mechanical steps itself (no tokens spent waiting); claude decides
+//! everything creative. Each step runs on its own thread; only one runs at a time.
+
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::claude::{self, RunConfig};
+use crate::lang::{self, Lang, tr};
+use crate::proc;
+use crate::setup::Tools;
+use crate::stream::{Step, UiEvent};
+
+/// Where the conversation's session id is kept, inside the VOD's work cache.
+const SESSION_FILE: &str = "gui_session.json";
+/// Same sentence as the validation page's empty state.
+fn no_moments() -> &'static str {
+    tr(
+        "Aucun moment n'a passé la barre de qualité pour cette VOD.",
+        "No moment cleared the quality bar for this VOD.",
+    )
+}
+/// How much of a failed command's stderr reaches claude or the UI.
+const ERROR_TAIL: usize = 1500;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", content = "data")]
+pub enum Phase {
+    Idle,
+    Preparing,
+    Selecting,
+    Validating,
+    Editing,
+    Rendering,
+    Done,
+    Failed(Failure),
+}
+
+/// Why a job stopped, so the UI can tell "log in again" from "quota reached".
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Failure {
+    pub reason: FailReason,
+    /// One French sentence for the streamer.
+    pub message: String,
+    /// The raw error (claude's text, a stderr tail), for a "Details" toggle.
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum FailReason {
+    /// Claude Code is logged out or its token expired.
+    Login,
+    /// The subscription's usage limit is reached.
+    Quota,
+    Claude,
+    Factory,
+}
+
+impl Failure {
+    fn factory(message: &str, detail: impl AsRef<str>) -> Failure {
+        let detail = tail(detail.as_ref()).trim();
+        Failure {
+            reason: FailReason::Factory,
+            message: message.to_owned(),
+            detail: (!detail.is_empty()).then(|| detail.to_owned()),
+        }
+    }
+}
+
+/// Sorts claude's error text (a `result` or its stderr) into what the streamer can act on.
+fn claude_failure(text: String) -> Failure {
+    let lower = text.to_lowercase();
+    let has = |keys: &[&str]| keys.iter().any(|k| lower.contains(k));
+    let (reason, message) = if has(&["/login", "invalid api key", "oauth", "not logged in"]) {
+        (
+            FailReason::Login,
+            tr(
+                "Claude Code n'est plus connecté : reconnecte-toi, puis relance la VOD.",
+                "Claude Code is no longer signed in: sign in again, then restart the VOD.",
+            ),
+        )
+    } else if has(&["usage limit", "hit your limit", "rate limit"]) {
+        (
+            FailReason::Quota,
+            tr(
+                "Limite d'utilisation de Claude atteinte : réessaie plus tard, la VOD reprendra là où elle en était.",
+                "Claude usage limit reached: try again later, the VOD will resume where it left off.",
+            ),
+        )
+    } else {
+        (
+            FailReason::Claude,
+            tr(
+                "Claude Code s'est arrêté sur une erreur.",
+                "Claude Code stopped on an error.",
+            ),
+        )
+    };
+    let detail = tail(&text).trim();
+    Failure {
+        reason,
+        message: message.to_owned(),
+        detail: (!detail.is_empty()).then(|| detail.to_owned()),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// `busy: false` ends every step: the user can type again.
+    Phase {
+        phase: Phase,
+        busy: bool,
+    },
+    Step(Step),
+    Say(String),
+    /// A stderr line of a `factory` command.
+    Progress(String),
+    Quota {
+        five_hour: f32,
+        seven_day: f32,
+    },
+    /// The output of `factory moments`.
+    Moments(Value),
+    Done {
+        ok: bool,
+        message: String,
+        files: Vec<String>,
+    },
+}
+
+pub type Sink = Arc<dyn Fn(Event) + Send + Sync>;
+
+#[derive(Clone)]
+pub struct Config {
+    pub claude_bin: PathBuf,
+    /// `factory` as a program and its leading arguments (`uv run python -m factory`).
+    pub factory: (PathBuf, Vec<String>),
+    /// Working directory of every child: holds `.claude/`, `factory/` and `work/`.
+    pub project_dir: PathBuf,
+    pub clips_dir: PathBuf,
+    /// Set on every spawn, claude and `factory` alike.
+    pub env: Vec<(String, String)>,
+    /// Language of the messages, passed to `factory` and the skill.
+    pub lang: Lang,
+}
+
+impl Config {
+    /// `factory` is spawned fresh for each command with its settings in the environment.
+    /// `UV_NO_SYNC` keeps `uv run` from re-syncing the env set up at first launch
+    /// (it would drop the CUDA extra).
+    pub fn for_tools(tools: &Tools, claude_bin: PathBuf, clips_dir: PathBuf) -> Config {
+        let mut dirs = vec![
+            tools.uv.parent().expect("uv has a parent").to_path_buf(),
+            tools.ffmpeg_dir.clone(),
+        ];
+        dirs.extend(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        ));
+        let path = std::env::join_paths(dirs).unwrap_or_default();
+        let env = [
+            ("FACTORY_HOME", tools.project_dir.as_path()),
+            ("FACTORY_CLIPS", clips_dir.as_path()),
+            ("TWITCH_DOWNLOADER", tools.downloader.as_path()),
+            ("PATH", Path::new(&path)),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_string_lossy().into_owned()))
+        .chain([("UV_NO_SYNC".to_owned(), "1".to_owned())])
+        .collect();
+        Config {
+            claude_bin,
+            factory: (
+                tools.uv.clone(),
+                ["run", "python", "-m", "factory"]
+                    .map(String::from)
+                    .to_vec(),
+            ),
+            project_dir: tools.project_dir.clone(),
+            clips_dir,
+            env,
+            lang: lang::current(),
+        }
+    }
+}
+
+pub struct Pipeline {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    cfg: Config,
+    sink: Sink,
+    state: Mutex<State>,
+}
+
+struct State {
+    phase: Phase,
+    busy: bool,
+    cancelled: bool,
+    child: Option<Running>,
+    job: Option<Job>,
+    lang: Lang,
+}
+
+enum Running {
+    Claude(claude::Run),
+    Factory(proc::Tree),
+}
+
+#[derive(Clone)]
+struct Job {
+    vod: String,
+    twitch: Option<String>,
+    work_dir: PathBuf,
+    session: Option<String>,
+    moments_shown: bool,
+}
+
+/// How a step ends: the resting phase, and the `done` event when the job is over.
+struct Outcome {
+    phase: Phase,
+    done: Option<Event>,
+}
+
+impl Outcome {
+    fn rest(phase: Phase) -> Outcome {
+        Outcome { phase, done: None }
+    }
+
+    fn done(message: String, files: Vec<String>) -> Outcome {
+        Outcome {
+            phase: Phase::Done,
+            done: Some(Event::Done {
+                ok: true,
+                message,
+                files,
+            }),
+        }
+    }
+}
+
+struct FactoryOut {
+    ok: bool,
+    stdout: String,
+    stderr: String,
+}
+
+enum Shown {
+    Outcome(Outcome),
+    Unavailable(String),
+}
+
+#[derive(Default)]
+struct Turn {
+    ok: bool,
+    error: Option<String>,
+    /// claude announced a session: a failed resume without one means the session is gone.
+    session: bool,
+    validate: bool,
+    render: Option<Vec<u32>>,
+    /// claude's last message, which says why it stopped when it did not render.
+    said: Option<String>,
+}
+
+impl Pipeline {
+    pub fn new(cfg: Config, sink: Sink) -> Pipeline {
+        let state = State {
+            phase: Phase::Idle,
+            busy: false,
+            cancelled: false,
+            child: None,
+            job: None,
+            lang: cfg.lang,
+        };
+        Pipeline {
+            inner: Arc::new(Inner {
+                cfg,
+                sink,
+                state: Mutex::new(state),
+            }),
+        }
+    }
+
+    /// Prepares the VOD, then starts the conversation, or reopens the stored one when the
+    /// VOD's work cache already has a session and moments.
+    pub fn start_job(&self, vod: String, twitch: Option<String>) -> Result<(), String> {
+        self.spawn(move |inner| inner.run_job(vod, twitch))
+    }
+
+    /// Sends the user's message to the conversation.
+    pub fn send_message(&self, text: String) -> Result<(), String> {
+        self.send(text, None)
+    }
+
+    pub fn confirm_selection(&self, ids: Vec<u32>) -> Result<(), String> {
+        // Editing starts now: announcing busy in the Validating phase would keep the app on that screen.
+        self.send(selection_message(&ids), Some(Phase::Editing))
+    }
+
+    /// `phase`: the phase the turn starts in, when it is not the current one.
+    fn send(&self, text: String, phase: Option<Phase>) -> Result<(), String> {
+        let session = {
+            let st = self.inner.lock();
+            if st.busy {
+                return Err(busy().into());
+            }
+            st.job.as_ref().and_then(|j| j.session.clone())
+        };
+        let session = session.ok_or(tr(
+            "Aucune conversation en cours : choisis d'abord une VOD.",
+            "No conversation in progress: pick a VOD first.",
+        ))?;
+        self.spawn(move |inner| {
+            match phase {
+                Some(phase) => inner.set_phase(phase),
+                // A chat turn keeps the phase, so set_phase would not announce it: say we are busy.
+                None => inner.emit(Event::Phase {
+                    phase: inner.current_phase(),
+                    busy: true,
+                }),
+            }
+            inner.converse(not_a_flag(one_line(&text)), Some(session))
+        })
+    }
+
+    /// Kills whatever runs (claude, ffmpeg, python…). The work cache and the session stay,
+    /// so starting the same VOD again picks up where it was.
+    pub fn cancel(&self) {
+        let mut st = self.inner.lock();
+        if !st.busy {
+            return;
+        }
+        st.cancelled = true;
+        match st.child.as_mut() {
+            Some(Running::Claude(run)) => run.cancel(),
+            Some(Running::Factory(tree)) => tree.kill(),
+            None => {}
+        }
+    }
+
+    /// Language of the messages from the next spawn on (a running job keeps its own).
+    pub fn set_lang(&self, lang: Lang) {
+        self.inner.lock().lang = lang;
+    }
+
+    /// Where the clips land.
+    pub fn output_dir(&self) -> PathBuf {
+        self.inner.cfg.clips_dir.clone()
+    }
+
+    fn spawn(
+        &self,
+        work: impl FnOnce(&Inner) -> Result<Outcome, Failure> + Send + 'static,
+    ) -> Result<(), String> {
+        {
+            let mut st = self.inner.lock();
+            if st.busy {
+                return Err(busy().into());
+            }
+            st.busy = true;
+            st.cancelled = false;
+        }
+        let inner = self.inner.clone();
+        thread::spawn(move || {
+            let result = work(&inner);
+            let outcome = if inner.lock().cancelled {
+                Outcome::rest(Phase::Idle)
+            } else {
+                result.unwrap_or_else(|e| Outcome::rest(Phase::Failed(e)))
+            };
+            {
+                let mut st = inner.lock();
+                st.busy = false;
+                st.child = None;
+                st.phase = outcome.phase.clone();
+            }
+            if let Some(done) = outcome.done {
+                (inner.sink)(done);
+            }
+            (inner.sink)(Event::Phase {
+                phase: outcome.phase,
+                busy: false,
+            });
+        });
+        Ok(())
+    }
+}
+
+fn busy() -> &'static str {
+    tr(
+        "Une étape est déjà en cours : attends qu'elle finisse ou annule-la.",
+        "A step is already running: wait for it to finish or cancel it.",
+    )
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn emit(&self, event: Event) {
+        (self.sink)(event);
+    }
+
+    fn set_phase(&self, phase: Phase) {
+        {
+            let mut st = self.lock();
+            if st.phase == phase {
+                return;
+            }
+            st.phase = phase.clone();
+        }
+        self.emit(Event::Phase { phase, busy: true });
+    }
+
+    fn cancelled(&self) -> bool {
+        self.lock().cancelled
+    }
+
+    fn lang(&self) -> Lang {
+        self.lock().lang
+    }
+
+    fn current_phase(&self) -> Phase {
+        self.lock().phase.clone()
+    }
+
+    fn job(&self) -> Job {
+        self.lock().job.clone().expect("a job is running")
+    }
+
+    fn run_job(&self, vod: String, twitch: Option<String>) -> Result<Outcome, Failure> {
+        self.set_phase(Phase::Preparing);
+        let mut args = vec!["prepare".to_owned(), vod.clone()];
+        if let Some(link) = &twitch {
+            args.extend(["--twitch".to_owned(), link.clone()]);
+        }
+        let out = self.factory(&args)?;
+        if self.cancelled() {
+            return Ok(Outcome::rest(Phase::Idle));
+        }
+        if !out.ok {
+            return Err(Failure::factory(
+                tr(
+                    "La préparation de la VOD a échoué.",
+                    "Preparing the VOD failed.",
+                ),
+                &out.stderr,
+            ));
+        }
+        let work_dir = parse_work_dir(&out.stdout).ok_or_else(|| {
+            Failure::factory(
+                tr(
+                    "La préparation n'a pas indiqué son dossier de travail.",
+                    "The preparation did not report its work folder.",
+                ),
+                &out.stdout,
+            )
+        })?;
+        let session = load_session(&work_dir);
+        self.lock().job = Some(Job {
+            vod: vod.clone(),
+            twitch: twitch.clone(),
+            work_dir,
+            session: session.clone(),
+            moments_shown: false,
+        });
+        if session.is_some() {
+            match self.show_moments()? {
+                Shown::Outcome(outcome) => return Ok(outcome),
+                _ if self.cancelled() => return Ok(Outcome::rest(Phase::Idle)),
+                Shown::Unavailable(_) => {}
+            }
+            // Stored session, but no moments yet: start over.
+            self.lock().job.as_mut().expect("job").session = None;
+        }
+        self.set_phase(Phase::Selecting);
+        self.converse(start_prompt(&vod, twitch.as_deref(), self.lang()), None)
+    }
+
+    /// One user message, then as many turns as renders require.
+    fn converse(&self, mut prompt: String, mut resume: Option<String>) -> Result<Outcome, Failure> {
+        let mut files: Vec<String> = Vec::new();
+        let mut rendered = false;
+        loop {
+            let turn = self.claude_turn(&prompt, resume.as_deref())?;
+            if self.cancelled() {
+                return Ok(Outcome::rest(Phase::Idle));
+            }
+            if !turn.ok {
+                // Any other early exit (crash, auth error) must not throw the conversation away.
+                let gone = turn
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("No conversation found"));
+                if resume.is_some() && !turn.session && gone {
+                    // The stored session is gone (expired, other account): start a new one.
+                    // The skill then asks whether to reuse the existing moments.
+                    let job = self.forget_session();
+                    self.emit(Event::Progress(
+                        tr(
+                            "La conversation précédente n'existe plus : j'en commence une nouvelle.",
+                            "The previous conversation no longer exists: starting a new one.",
+                        )
+                            .into(),
+                    ));
+                    self.set_phase(Phase::Selecting);
+                    prompt = start_prompt(&job.vod, job.twitch.as_deref(), self.lang());
+                    resume = None;
+                    continue;
+                }
+                return self.stopped(claude_failure(turn.error.unwrap_or_default()), files);
+            }
+            resume = self.job().session;
+            if let Some(ids) = turn.render {
+                (prompt, rendered) = self.render(&ids, &mut files)?;
+                if self.cancelled() {
+                    return Ok(Outcome::rest(Phase::Idle));
+                }
+                continue;
+            }
+            if rendered {
+                let message = if self.lang() == Lang::En {
+                    format!("{} clip(s) ready.", files.len())
+                } else {
+                    format!("{} clip(s) prêt(s).", files.len())
+                };
+                return Ok(Outcome::done(message, files));
+            }
+            // The selection is confirmed: a turn that ends without rendering is stuck, and
+            // showing the moments again would look as if the validation had been forgotten.
+            if self.current_phase() == Phase::Editing {
+                let failure = Failure {
+                    reason: FailReason::Claude,
+                    message: tr(
+                        "Claude s'est arrêté avant de faire les clips.",
+                        "Claude stopped before making the clips.",
+                    )
+                    .into(),
+                    detail: turn.said,
+                };
+                return self.stopped(failure, files);
+            }
+            // Once shown, the moments are refreshed after every turn: a chat message may
+            // have added a moment or moved one.
+            // A skill that found nothing worth proposing writes an empty moments.json and stops
+            // without the validate step: show it too, or the UI has nothing to rest on.
+            let job = self.job();
+            if turn.validate || job.moments_shown || job.work_dir.join("moments.json").exists() {
+                match self.show_moments()? {
+                    Shown::Outcome(outcome) => return Ok(outcome),
+                    Shown::Unavailable(stderr) if turn.validate => {
+                        return Err(Failure::factory(
+                            tr(
+                                "Impossible de lire les moments proposés.",
+                                "Cannot read the proposed moments.",
+                            ),
+                            stderr,
+                        ));
+                    }
+                    // Claude asked something before proposing moments.
+                    Shown::Unavailable(_) => {}
+                }
+            }
+            return Ok(Outcome::rest(self.current_phase()));
+        }
+    }
+
+    /// Claude stopped early: the clips already rendered are kept, otherwise the job fails.
+    fn stopped(&self, failure: Failure, files: Vec<String>) -> Result<Outcome, Failure> {
+        if files.is_empty() {
+            return Err(failure);
+        }
+        let message = if self.lang() == Lang::En {
+            format!(
+                "{} clip(s) ready, but Claude stopped before the end. {}",
+                files.len(),
+                failure.message
+            )
+        } else {
+            format!(
+                "{} clip(s) prêt(s), mais Claude s'est arrêté avant la fin. {}",
+                files.len(),
+                failure.message
+            )
+        };
+        Ok(Outcome::done(message, files))
+    }
+
+    /// Renders `ids` and returns the message for claude, and whether every clip rendered.
+    fn render(&self, ids: &[u32], files: &mut Vec<String>) -> Result<(String, bool), Failure> {
+        self.set_phase(Phase::Rendering);
+        let ids_arg = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let out = self.factory(&[
+            "render".to_owned(),
+            self.job().vod,
+            "--ids".to_owned(),
+            ids_arg,
+        ])?;
+        self.set_phase(Phase::Editing);
+        let clips = parse_clips(&out.stdout);
+        for (_, file) in &clips {
+            if !files.contains(file) {
+                files.push(file.clone());
+            }
+        }
+        if out.ok {
+            let list: Vec<&str> = clips.iter().map(|(_, f)| f.as_str()).collect();
+            return Ok((format!("Render done: {}", list.join(", ")), true));
+        }
+        let mut message = format!("Render failed: {}", one_line(tail(&out.stderr)));
+        if !clips.is_empty() {
+            let done: Vec<String> = clips.iter().map(|(id, _)| id.to_string()).collect();
+            message.push_str(&format!(" (already rendered: {})", done.join(", ")));
+        }
+        Ok((message, false))
+    }
+
+    /// Runs `factory moments` and shows its output. `Unavailable` (with the command's stderr)
+    /// when there are no moments yet or the command was cancelled.
+    fn show_moments(&self) -> Result<Shown, Failure> {
+        let out = self.factory(&["moments".to_owned(), self.job().vod])?;
+        if !out.ok || self.cancelled() {
+            return Ok(Shown::Unavailable(out.stderr));
+        }
+        let payload: Value = serde_json::from_str(&out.stdout).map_err(|e| {
+            Failure::factory(tr(
+                "Les moments proposés sont illisibles.",
+                "The proposed moments are unreadable.",
+            ), e.to_string())
+        })?;
+        let empty = payload["moments"].as_array().is_none_or(|m| m.is_empty());
+        self.lock().job.as_mut().expect("job").moments_shown = true;
+        self.emit(Event::Moments(payload));
+        Ok(Shown::Outcome(if empty {
+            Outcome::done(no_moments().into(), Vec::new())
+        } else {
+            Outcome::rest(Phase::Validating)
+        }))
+    }
+
+    fn claude_turn(&self, prompt: &str, resume: Option<&str>) -> Result<Turn, Failure> {
+        let job = self.job();
+        let mut extra_dirs = vec![self.cfg.clips_dir.clone()];
+        if let Some(dir) = Path::new(&job.vod).parent() {
+            extra_dirs.insert(0, dir.to_path_buf());
+        }
+        let cfg = RunConfig {
+            claude_bin: self.cfg.claude_bin.clone(),
+            project_dir: self.cfg.project_dir.clone(),
+            extra_dirs,
+            env: self
+                .cfg
+                .env
+                .iter()
+                .cloned()
+                .chain([("FACTORY_LANG".to_owned(), self.lang().code().to_owned())])
+                .collect(),
+        };
+        let (run, rx) = claude::start(&cfg, prompt, resume).map_err(|e| Failure {
+            reason: FailReason::Claude,
+            message: tr("Impossible de lancer Claude Code.", "Cannot start Claude Code.").into(),
+            detail: Some(e.to_string()),
+        })?;
+        self.track(Running::Claude(run));
+        let mut turn = Turn::default();
+        for event in rx {
+            match event {
+                UiEvent::Session(id) => {
+                    turn.session = true;
+                    self.save_session(id);
+                }
+                UiEvent::Say(text) => {
+                    turn.said = Some(text.clone());
+                    self.emit(Event::Say(text));
+                }
+                UiEvent::Step(step) => {
+                    self.emit(Event::Step(step));
+                    match step {
+                        Step::Select | Step::Layouts => self.set_phase(Phase::Selecting),
+                        Step::Validate => turn.validate = true,
+                        Step::Edit | Step::Subtitles => self.set_phase(Phase::Editing),
+                    }
+                }
+                UiEvent::RenderRequest(ids) => turn.render = Some(ids),
+                UiEvent::Quota {
+                    five_hour,
+                    seven_day,
+                } => self.emit(Event::Quota {
+                    five_hour,
+                    seven_day,
+                }),
+                UiEvent::Finished { ok, error } => {
+                    turn.ok = ok;
+                    turn.error = error;
+                }
+            }
+        }
+        self.lock().child = None;
+        Ok(turn)
+    }
+
+    /// Makes `child` the one `cancel` kills; kills it at once if cancel came first.
+    fn track(&self, mut child: Running) {
+        let mut st = self.lock();
+        if st.cancelled {
+            match &mut child {
+                Running::Claude(run) => run.cancel(),
+                Running::Factory(tree) => tree.kill(),
+            }
+        }
+        st.child = Some(child);
+    }
+
+    /// Drops the stored session id and returns the job.
+    fn forget_session(&self) -> Job {
+        let mut st = self.lock();
+        let job = st.job.as_mut().expect("a job is running");
+        job.session = None;
+        let _ = std::fs::remove_file(job.work_dir.join(SESSION_FILE));
+        job.clone()
+    }
+
+    fn save_session(&self, id: String) {
+        let mut st = self.lock();
+        let Some(job) = st.job.as_mut() else { return };
+        if job.session.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        let json = serde_json::json!({ "session_id": id });
+        let _ = std::fs::write(job.work_dir.join(SESSION_FILE), json.to_string());
+        job.session = Some(id);
+    }
+
+    /// Runs one `factory` command; its stderr lines are forwarded as progress.
+    fn factory(&self, args: &[String]) -> Result<FactoryOut, Failure> {
+        let (program, lead) = &self.cfg.factory;
+        let mut cmd = proc::hidden(program);
+        cmd.args(lead)
+            .args(args)
+            .current_dir(&self.cfg.project_dir)
+            .env("PYTHONUTF8", "1")
+            .envs(self.cfg.env.iter().map(|(k, v)| (k, v)))
+            .env("FACTORY_LANG", self.lang().code())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let (mut child, tree) = proc::spawn_tree(&mut cmd).map_err(|e| {
+            Failure::factory(tr(
+                "Impossible de lancer VOD to Clips.",
+                "Cannot start VOD to Clips.",
+            ), e.to_string())
+        })?;
+        self.track(Running::Factory(tree));
+        let mut stdout = child.stdout.take().expect("piped stdout");
+        let reader = thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        });
+        let mut stderr = Vec::new();
+        for line in BufReader::new(child.stderr.take().expect("piped stderr")).split(b'\n') {
+            let Ok(line) = line else { break };
+            let line = String::from_utf8_lossy(&line).trim_end().to_owned();
+            if !line.is_empty() {
+                self.emit(Event::Progress(line.clone()));
+                stderr.push(line);
+            }
+        }
+        let status = child.wait();
+        self.lock().child = None;
+        Ok(FactoryOut {
+            ok: status.is_ok_and(|s| s.success()),
+            stdout: reader.join().unwrap_or_default(),
+            stderr: stderr.join("\n"),
+        })
+    }
+}
+
+fn start_prompt(vod: &str, twitch: Option<&str>, lang: Lang) -> String {
+    let lang = format!(" --lang {}", lang.code());
+    match twitch {
+        Some(link) => format!("/clips \"{vod}\" {link} --gui{lang}"),
+        None => format!("/clips \"{vod}\" --gui{lang}"),
+    }
+}
+
+fn load_session(work_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(work_dir.join(SESSION_FILE)).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    v["session_id"].as_str().map(String::from)
+}
+
+fn tail(s: &str) -> &str {
+    let mut start = s.len().saturating_sub(ERROR_TAIL);
+    while !s.is_char_boundary(start) {
+        start += 1;
+    }
+    &s[start..]
+}
+
+/// A prompt on one line: npm's `claude.cmd` is a batch file, which cannot take a newline
+/// in an argument.
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// claude parses a leading dash as one of its own options.
+fn not_a_flag(text: String) -> String {
+    if text.starts_with('-') {
+        format!(" {text}")
+    } else {
+        text
+    }
+}
+
+fn selection_message(ids: &[u32]) -> String {
+    let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
+    format!("keep {}", ids.join(", "))
+}
+
+/// The work directory `factory prepare` prints last (`Work dir: <dir>`).
+fn parse_work_dir(stdout: &str) -> Option<PathBuf> {
+    stdout
+        .lines()
+        .rev()
+        .find_map(|l| l.trim().strip_prefix("Work dir: "))
+        .map(PathBuf::from)
+}
+
+/// The `clip <id>: <file>` lines of `factory render`.
+fn parse_clips(stdout: &str) -> Vec<(u32, String)> {
+    stdout
+        .lines()
+        .filter_map(|l| {
+            let (id, file) = l.trim().strip_prefix("clip ")?.split_once(": ")?;
+            Some((id.parse().ok()?, file.to_owned()))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::sync::mpsc::{self, Receiver};
+    use std::time::Duration;
+
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+    }
+
+    fn script(name: &str) -> PathBuf {
+        fixtures().join(if cfg!(windows) {
+            format!("{name}.cmd")
+        } else {
+            format!("{name}.sh")
+        })
+    }
+
+    /// A temp work dir, the logs both fakes write to, and the config pointing at them.
+    struct Env {
+        dir: tempfile::TempDir,
+        cfg: Config,
+    }
+
+    impl Env {
+        fn new(vars: &[(&str, &str)]) -> Env {
+            let dir = tempfile::tempdir().unwrap();
+            let work = dir.path().join("work").join("vod");
+            std::fs::create_dir_all(&work).unwrap();
+            let log = dir.path().join("log.txt");
+            let moments = dir.path().join("moments.json");
+            std::fs::write(
+                &moments,
+                r#"{"vod":"x","offset":null,"moments":[{"id":1,"hook":"Ça part en vrille"}]}"#,
+            )
+            .unwrap();
+            let mut env: Vec<(String, String)> = vec![
+                ("FAKE_WORK_DIR".into(), path_str(&work)),
+                ("FAKE_MOMENTS".into(), path_str(&moments)),
+                ("FAKE_FACTORY_LOG".into(), path_str(&log)),
+                ("FAKE_ARGS_LOG".into(), path_str(&log)),
+                (
+                    "FAKE_FIXTURE".into(),
+                    path_str(&fixtures().join("stream_turn2.jsonl")),
+                ),
+                ("FAKE_ARGV_LOGGER".into(), path_str(&argv_logger())),
+            ];
+            for (k, v) in vars {
+                env.retain(|(key, _)| key != k);
+                env.push((k.to_string(), v.to_string()));
+            }
+            let cfg = Config {
+                claude_bin: script("fake_claude"),
+                factory: (script("fake_factory"), Vec::new()),
+                project_dir: dir.path().to_path_buf(),
+                clips_dir: dir.path().join("clips"),
+                env,
+                lang: Lang::Fr,
+            };
+            Env { dir, cfg }
+        }
+
+        fn work(&self) -> PathBuf {
+            self.dir.path().join("work").join("vod")
+        }
+
+        fn log(&self) -> String {
+            std::fs::read_to_string(self.dir.path().join("log.txt")).unwrap_or_default()
+        }
+
+        /// The `prompt|resumed session` lines the fake claude logged.
+        fn claude_calls(&self) -> Vec<String> {
+            self.log()
+                .lines()
+                .filter(|l| l.contains('|'))
+                .map(String::from)
+                .collect()
+        }
+
+        fn pipeline(&self) -> (Pipeline, Receiver<Event>) {
+            let (tx, rx) = mpsc::channel();
+            let tx = std::sync::Mutex::new(tx);
+            let sink: Sink = Arc::new(move |e| {
+                let _ = tx.lock().unwrap().send(e);
+            });
+            (Pipeline::new(self.cfg.clone(), sink), rx)
+        }
+    }
+
+    /// `examples/argv_log.rs`, built by `cargo test` next to the test binary's `deps/`.
+    fn argv_logger() -> PathBuf {
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.parent().unwrap().parent().unwrap().join("examples");
+        dir.join(if cfg!(windows) {
+            "argv_log.exe"
+        } else {
+            "argv_log"
+        })
+    }
+
+    fn path_str(p: &Path) -> String {
+        p.to_string_lossy().into_owned()
+    }
+
+    fn vod() -> String {
+        if cfg!(windows) {
+            r"D:\Mes VODs\été 2026.mp4".into()
+        } else {
+            "/mnt/d/Mes VODs/été 2026.mp4".into()
+        }
+    }
+
+    /// Events up to and including the first resting phase (the end of a step).
+    fn until_rest(rx: &Receiver<Event>) -> Vec<Event> {
+        let mut events = Vec::new();
+        loop {
+            let e = rx
+                .recv_timeout(Duration::from_secs(15))
+                .unwrap_or_else(|_| panic!("no resting phase, got {events:?}"));
+            let rest = matches!(e, Event::Phase { busy: false, .. });
+            events.push(e);
+            if rest {
+                return events;
+            }
+        }
+    }
+
+    fn phases(events: &[Event]) -> Vec<Phase> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Phase { phase, .. } => Some(phase.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn last_phase(events: &[Event]) -> Phase {
+        phases(events).pop().unwrap()
+    }
+
+    #[test]
+    fn prepare_runs_before_claude() {
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), Some("https://www.twitch.tv/videos/1".into()))
+            .unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(phases(&events)[0], Phase::Preparing);
+        let log = env.log();
+        let prepare = log.find("prepare").expect("prepare ran");
+        let clips = log.find("/clips").expect("claude ran");
+        assert!(prepare < clips, "{log}");
+        assert!(log.contains("--twitch"), "{log}");
+        assert_eq!(
+            env.claude_calls()[0],
+            format!("/clips \"{}\" https://www.twitch.tv/videos/1 --gui --lang fr|", vod())
+        );
+    }
+
+    #[test]
+    fn moments_emitted_on_validate_step() {
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        let moments = events
+            .iter()
+            .find_map(|e| match e {
+                Event::Moments(m) => Some(m.clone()),
+                _ => None,
+            })
+            .expect("moments event");
+        assert_eq!(moments["moments"][0]["hook"], "Ça part en vrille");
+        assert!(events.contains(&Event::Step(Step::Validate)));
+        assert!(events.contains(&Event::Say(
+            "There are 4 moments to validate. Which ones to keep?".into()
+        )));
+        assert_eq!(last_phase(&events), Phase::Validating);
+        // The session is kept with the VOD's work cache.
+        let saved = std::fs::read_to_string(env.work().join("gui_session.json")).unwrap();
+        assert!(saved.contains("sess-1"), "{saved}");
+    }
+
+    #[test]
+    fn render_request_triggers_render_then_resumes_with_result() {
+        let turn3 = path_str(&fixtures().join("stream_turn3.jsonl"));
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let env = Env::new(&[
+            ("FAKE_FIXTURE", turn3.as_str()),
+            ("FAKE_FIXTURE_RESUME", turn1.as_str()),
+        ]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        let ph = phases(&events);
+        let editing = ph.iter().position(|p| *p == Phase::Editing).unwrap();
+        let rendering = ph.iter().position(|p| *p == Phase::Rendering).unwrap();
+        assert!(editing < rendering, "{ph:?}");
+        assert_eq!(last_phase(&events), Phase::Done);
+        assert!(env.log().contains("--ids"));
+        assert!(env.log().contains("1,3"));
+        let calls = env.claude_calls();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[1].starts_with("Render done: "), "{}", calls[1]);
+        assert!(calls[1].contains("1.mp4") && calls[1].contains("3.mp4"));
+        assert!(calls[1].ends_with("|sess-1"), "{}", calls[1]);
+        let files = events
+            .iter()
+            .find_map(|e| match e {
+                Event::Done {
+                    ok: true, files, ..
+                } => Some(files.clone()),
+                _ => None,
+            })
+            .expect("done event");
+        assert_eq!(files.len(), 2);
+    }
+
+    #[test]
+    fn render_failure_resumes_with_error_text() {
+        let turn3 = path_str(&fixtures().join("stream_turn3.jsonl"));
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let env = Env::new(&[
+            ("FAKE_FIXTURE", turn3.as_str()),
+            ("FAKE_FIXTURE_RESUME", turn1.as_str()),
+            ("FAKE_FACTORY", "render_fail"),
+        ]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        let calls = env.claude_calls();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[1].starts_with("Render failed: "), "{}", calls[1]);
+        assert!(calls[1].contains("subtitles"), "{}", calls[1]);
+        assert!(calls[1].contains("already rendered: 1"), "{}", calls[1]);
+        // Claude ends that turn without rendering again: the clip already made is kept.
+        assert_eq!(last_phase(&events), Phase::Done);
+    }
+
+    #[cfg(unix)]
+    fn alive(pid_file: &Path) -> bool {
+        let pid = std::fs::read_to_string(pid_file).unwrap();
+        std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    #[test]
+    fn cancel_kills_all_children() {
+        for (var, value) in [("FAKE_FACTORY", "sleep"), ("FAKE_CLAUDE", "sleep")] {
+            let probe = Env::new(&[]);
+            let pid_file = probe.dir.path().join("child.pid");
+            let env = Env::new(&[(var, value), ("FAKE_PID_FILE", &path_str(&pid_file))]);
+            let (p, rx) = env.pipeline();
+            p.start_job(vod(), None).unwrap();
+            std::thread::sleep(Duration::from_millis(800));
+            p.cancel();
+            let events = until_rest(&rx);
+            assert_eq!(last_phase(&events), Phase::Idle, "{var}");
+            #[cfg(unix)]
+            assert!(!alive(&pid_file), "{var}: grandchild still running");
+            // Nothing runs any more: a new job may start.
+            assert!(p.start_job(vod(), None).is_ok());
+            p.cancel();
+            until_rest(&rx);
+        }
+    }
+
+    #[test]
+    fn reopen_resumes_stored_session() {
+        let env = Env::new(&[]);
+        {
+            let (p, rx) = env.pipeline();
+            p.start_job(vod(), None).unwrap();
+            assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
+        }
+        // The app is closed and reopened on the same VOD.
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(last_phase(&events), Phase::Validating);
+        assert!(events.iter().any(|e| matches!(e, Event::Moments(_))));
+        assert_eq!(env.claude_calls().len(), 1, "no new claude session");
+        p.confirm_selection(vec![1, 3]).unwrap();
+        until_rest(&rx);
+        assert_eq!(env.claude_calls()[1], "keep 1, 3|sess-1");
+    }
+
+    #[test]
+    fn zero_moments_is_not_a_failure() {
+        let probe = tempfile::tempdir().unwrap();
+        let empty = probe.path().join("empty.json");
+        std::fs::write(&empty, r#"{"vod":"x","offset":null,"moments":[]}"#).unwrap();
+        let env = Env::new(&[("FAKE_MOMENTS", &path_str(&empty))]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(last_phase(&events), Phase::Done);
+        let message = events
+            .iter()
+            .find_map(|e| match e {
+                Event::Done {
+                    ok: true, message, ..
+                } => Some(message.clone()),
+                _ => None,
+            })
+            .expect("done event");
+        assert!(message.contains("No moment"), "{message}");
+    }
+
+    #[test]
+    fn vod_path_with_spaces_and_accents_reaches_factory_intact() {
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        until_rest(&rx);
+        let log = env.log();
+        if cfg!(windows) {
+            assert!(log.contains(&vod()), "{log}");
+        } else {
+            // One argument per line: the path is a single, unchanged argument.
+            assert!(log.lines().any(|l| l == vod()), "{log}");
+        }
+    }
+
+    #[test]
+    fn messages_are_sent_on_one_line() {
+        assert_eq!(one_line("a\r\nb\n\nc"), "a b c");
+    }
+
+    #[test]
+    fn selection_message_lists_ids() {
+        assert_eq!(selection_message(&[1, 3, 5]), "keep 1, 3, 5");
+    }
+
+    #[test]
+    fn work_dir_from_prepare_output() {
+        let out = "VOD of 5 min.\nWork dir: C:\\x\\work\\été 2026\n";
+        assert_eq!(
+            parse_work_dir(out),
+            Some(PathBuf::from("C:\\x\\work\\été 2026"))
+        );
+        assert_eq!(parse_work_dir("nothing"), None);
+    }
+
+    #[test]
+    fn rendered_clips_from_render_output() {
+        let out = "clip 1: C:\\clips\\a b.mp4\nother\nclip 12: /x/c.mp4\n";
+        assert_eq!(
+            parse_clips(out),
+            [
+                (1, "C:\\clips\\a b.mp4".to_owned()),
+                (12, "/x/c.mp4".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn config_points_factory_at_the_installed_tools() {
+        let data = PathBuf::from("data");
+        let tools = Tools {
+            uv: data.join("bin/uv.exe"),
+            ffmpeg_dir: data.join("tools/ffmpeg/bin"),
+            downloader: data.join("tools/twitch_downloader/TwitchDownloaderCLI.exe"),
+            project_dir: data.join("project"),
+        };
+        let cfg = Config::for_tools(&tools, PathBuf::from("claude"), PathBuf::from("clips"));
+        assert_eq!(cfg.factory.0, tools.uv);
+        assert_eq!(cfg.factory.1, ["run", "python", "-m", "factory"]);
+        assert_eq!(cfg.project_dir, tools.project_dir);
+        let var = |k: &str| {
+            cfg.env
+                .iter()
+                .find(|(key, _)| key == k)
+                .map(|(_, v)| v.clone())
+        };
+        // `work/` must sit in the project: the skill finds it with Glob `work/*`.
+        assert_eq!(var("FACTORY_HOME"), Some(path_str(&tools.project_dir)));
+        assert_eq!(var("FACTORY_CLIPS"), Some("clips".into()));
+        assert_eq!(var("TWITCH_DOWNLOADER"), Some(path_str(&tools.downloader)));
+        assert_eq!(var("UV_NO_SYNC"), Some("1".into()));
+        let path: Vec<PathBuf> = std::env::split_paths(&var("PATH").unwrap()).collect();
+        assert_eq!(path[..2], [data.join("bin"), tools.ffmpeg_dir.clone()]);
+    }
+
+    fn moments_events(events: &[Event]) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::Moments(_)))
+            .count()
+    }
+
+    fn failure(events: &[Event]) -> Failure {
+        match last_phase(events) {
+            Phase::Failed(f) => f,
+            other => panic!("not failed: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chat_turn_in_validation_refreshes_moments() {
+        let added = path_str(&fixtures().join("stream_add_moment.jsonl"));
+        let env = Env::new(&[("FAKE_FIXTURE_RESUME", added.as_str())]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
+        p.send_message("il y a un bon moment vers 2:28:20".into())
+            .unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(moments_events(&events), 1, "{events:?}");
+        assert_eq!(last_phase(&events), Phase::Validating);
+    }
+
+    #[test]
+    fn no_moments_shown_before_the_validate_step() {
+        // Claude asks "reuse or redo?" about an existing moments.json.
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(moments_events(&events), 0, "{events:?}");
+        assert_eq!(last_phase(&events), Phase::Selecting);
+    }
+
+    #[test]
+    fn turn_without_validate_step_shows_moments_when_the_file_exists() {
+        // The skill stopped after writing an empty moments.json: nothing to ask, nothing to type.
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
+        std::fs::write(env.work().join("moments.json"), "{}").unwrap();
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(moments_events(&events), 1, "{events:?}");
+    }
+
+    #[test]
+    fn confirming_the_selection_leaves_validation_at_once() {
+        // Announcing "busy" in the Validating phase sent the app back to the validation screen.
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
+        p.confirm_selection(vec![1, 3]).unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(
+            events[0],
+            Event::Phase {
+                phase: Phase::Editing,
+                busy: true
+            },
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn an_edit_turn_without_render_fails_instead_of_going_back_to_validation() {
+        // Claude stopped before rendering (a tool denied): showing the moments again looked
+        // as if the validation had been forgotten.
+        let stopped = path_str(&fixtures().join("stream_edit_stopped.jsonl"));
+        let env = Env::new(&[("FAKE_FIXTURE_RESUME", stopped.as_str())]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        until_rest(&rx);
+        p.confirm_selection(vec![1]).unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(moments_events(&events), 0, "{events:?}");
+        let f = failure(&events);
+        assert_eq!(f.reason, FailReason::Claude);
+        assert_eq!(
+            f.detail.as_deref(),
+            Some("The edit is stuck: clip-editor could not write the recipes.")
+        );
+    }
+
+    #[test]
+    fn chat_turn_announces_busy_before_it_rests() {
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        until_rest(&rx);
+        p.send_message("il y a un bon moment".into()).unwrap();
+        let events = until_rest(&rx);
+        assert!(
+            matches!(events[0], Event::Phase { busy: true, .. }),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn crash_on_resume_keeps_the_session() {
+        let env = Env::new(&[("FAKE_CLAUDE", "fail")]);
+        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"alive"}"#).unwrap();
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        until_rest(&rx);
+        p.confirm_selection(vec![1]).unwrap();
+        let events = until_rest(&rx);
+        assert!(matches!(last_phase(&events), Phase::Failed(_)), "{events:?}");
+        assert_eq!(env.claude_calls(), ["keep 1|alive".to_owned()]);
+        assert_eq!(load_session(&env.work()), Some("alive".into()));
+    }
+
+    #[test]
+    fn message_starting_with_a_dash_is_not_a_flag() {
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        until_rest(&rx);
+        p.send_message("-p move moment 2".into()).unwrap();
+        until_rest(&rx);
+        let calls = env.claude_calls();
+        assert!(calls.last().unwrap().starts_with(" -p"), "{calls:?}");
+    }
+
+    #[test]
+    fn factory_spawn_sets_factory_lang() {
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.set_lang(Lang::En);
+        p.start_job(vod(), None).unwrap();
+        until_rest(&rx);
+        let log = env.log();
+        assert!(log.contains("FACTORY_LANG=en"), "{log}");
+        assert!(log.contains("CLAUDE_FACTORY_LANG=en"), "{log}");
+        assert!(!log.contains("FACTORY_LANG=fr"), "{log}");
+    }
+
+    #[test]
+    fn start_prompt_always_passes_the_language() {
+        assert_eq!(start_prompt("v.mp4", None, Lang::Fr), "/clips \"v.mp4\" --gui --lang fr");
+        assert_eq!(start_prompt("v.mp4", None, Lang::En), "/clips \"v.mp4\" --gui --lang en");
+        assert_eq!(
+            start_prompt("v.mp4", Some("https://www.twitch.tv/videos/1"), Lang::Fr),
+            "/clips \"v.mp4\" https://www.twitch.tv/videos/1 --gui --lang fr"
+        );
+    }
+
+    #[test]
+    fn claude_prompt_forwards_lang() {
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.set_lang(Lang::En);
+        p.start_job(vod(), None).unwrap();
+        until_rest(&rx);
+        assert_eq!(
+            env.claude_calls(),
+            [format!("/clips \"{}\" --gui --lang en|", vod())]
+        );
+    }
+
+    #[test]
+    fn dead_session_starts_a_fresh_one() {
+        let env = Env::new(&[("FAKE_CLAUDE", "no_session_on_resume")]);
+        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"dead"}"#).unwrap();
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
+        p.confirm_selection(vec![1]).unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(
+            env.claude_calls(),
+            [
+                "keep 1|dead".to_owned(),
+                format!("/clips \"{}\" --gui --lang fr|", vod())
+            ]
+        );
+        assert_eq!(last_phase(&events), Phase::Validating);
+        assert_eq!(load_session(&env.work()), Some("sess-1".into()));
+    }
+
+    #[test]
+    fn rendered_clips_survive_a_failed_turn() {
+        let turn3 = path_str(&fixtures().join("stream_turn3.jsonl"));
+        let error = path_str(&fixtures().join("stream_error.jsonl"));
+        let env = Env::new(&[
+            ("FAKE_FIXTURE", turn3.as_str()),
+            ("FAKE_FIXTURE_RESUME", error.as_str()),
+        ]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(last_phase(&events), Phase::Done);
+        let files = events
+            .iter()
+            .find_map(|e| match e {
+                Event::Done { files, .. } => Some(files.len()),
+                _ => None,
+            })
+            .expect("done event");
+        assert_eq!(files, 2);
+    }
+
+    #[test]
+    fn failed_turn_reports_a_reason() {
+        let error = path_str(&fixtures().join("stream_error.jsonl"));
+        let env = Env::new(&[("FAKE_FIXTURE", error.as_str())]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let f = failure(&until_rest(&rx));
+        assert_eq!(f.reason, FailReason::Claude);
+        assert!(
+            f.message.starts_with("Claude Code stopped"),
+            "{}",
+            f.message
+        );
+        assert!(f.detail.unwrap().contains("529"));
+    }
+
+    #[test]
+    fn claude_failures_are_classified() {
+        let reason = |text: &str| claude_failure(text.into()).reason;
+        assert_eq!(
+            reason("Invalid API key · Please run /login"),
+            FailReason::Login
+        );
+        assert_eq!(
+            reason("Claude Code stopped (code 1) without an answer.\nOAuth token has expired"),
+            FailReason::Login
+        );
+        assert_eq!(
+            reason("You've hit your limit · resets 3pm"),
+            FailReason::Quota
+        );
+        assert_eq!(
+            reason("Claude AI usage limit reached|1792811400"),
+            FailReason::Quota
+        );
+        assert_eq!(reason("API Error: 529 overloaded"), FailReason::Claude);
+    }
+
+    #[test]
+    fn factory_failure_keeps_the_detail_apart() {
+        let env = Env::new(&[]);
+        let mut cfg = env.cfg.clone();
+        cfg.factory.0 = fixtures().join("no_such_factory");
+        let (tx, rx) = mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        let p = Pipeline::new(
+            cfg,
+            Arc::new(move |e| {
+                let _ = tx.lock().unwrap().send(e);
+            }),
+        );
+        p.start_job(vod(), None).unwrap();
+        let f = failure(&until_rest(&rx));
+        assert_eq!(f.reason, FailReason::Factory);
+        assert!(!f.message.contains('\n'), "{}", f.message);
+        assert!(f.detail.is_some());
+    }
+
+    #[test]
+    fn busy_pipeline_refuses_a_second_job() {
+        let pid_dir = tempfile::tempdir().unwrap();
+        let pid_file = pid_dir.path().join("p.pid");
+        let env = Env::new(&[
+            ("FAKE_FACTORY", "sleep"),
+            ("FAKE_PID_FILE", &path_str(&pid_file)),
+        ]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        assert!(p.start_job(vod(), None).is_err());
+        assert!(p.send_message("salut".into()).is_err());
+        p.cancel();
+        until_rest(&rx);
+    }
+}

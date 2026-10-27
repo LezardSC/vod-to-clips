@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VOD to Clips</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <header>
+      <h1 id="title">VOD to Clips</h1>
+      <span id="quota"></span>
+      <span><span id="lang-label">Language </span><select id="lang" aria-labelledby="lang-label">
+        <option value="en">English</option>
+        <option value="fr">Français</option>
+      </select></span>
+    </header>
+    <div id="banner" class="banner" hidden></div>
+    <main id="screen"></main>
+  </body>
+</html>

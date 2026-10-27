@@ -1,0 +1,19 @@
+# Tools downloaded at first launch. Pinned releases; sha256 computed by downloading each
+# archive once (they match the digests GitHub shows on the release pages).
+# `exe` is the executable's path inside the archive.
+
+[ffmpeg]
+# Gyan's Windows build, linked from ffmpeg.org. "essentials" has every filter and encoder
+# factory uses (subtitles/libass, fontconfig, libx264, aac, h264_nvenc).
+name = "ffmpeg"
+version = "9.0.2"
+url = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip"
+sha256 = "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba"
+exe = "ffmpeg-9.0.2-essentials_build/bin/ffmpeg.exe"
+
+[twitch_downloader]
+name = "TwitchDownloaderCLI"
+version = "1.56.5"
+url = "https://github.com/lay295/TwitchDownloader/releases/download/1.56.5/TwitchDownloaderCLI-1.56.5-Windows-x64.zip"
+sha256 = "8b1b0695f2b1b6bf0d2535fab4b84032951cded8cf4078dfdf4d58e391c813a0"
+exe = "TwitchDownloaderCLI.exe"

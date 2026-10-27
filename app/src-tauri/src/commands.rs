@@ -1,0 +1,196 @@
+//! Tauri commands and events: the frontend's only way into the Rust side.
+
+use std::sync::{Arc, Mutex};
+
+use serde_json::json;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::claude_status::{self, ClaudeStatus};
+use crate::lang::{self, Lang, tr};
+use crate::pipeline::{Config, Event, Pipeline, Sink};
+use crate::tr_fmt;
+use crate::setup::{self, Manifest, Tools};
+
+#[derive(Default)]
+pub struct AppState {
+    tools: Mutex<Option<Tools>>,
+    pipeline: Mutex<Option<Arc<Pipeline>>>,
+}
+
+/// The saved language, if the user ever chose one; it also becomes the language of the messages.
+#[tauri::command]
+pub fn get_lang(app: AppHandle) -> Option<String> {
+    let dir = app.path().app_config_dir().ok()?;
+    let saved = lang::load(&dir)?;
+    lang::set_current(saved);
+    Some(saved.code().to_owned())
+}
+
+/// Saves the language and applies it to the messages and to the next spawns.
+#[tauri::command]
+pub fn set_lang(app: AppHandle, state: State<'_, AppState>, lang: String) -> Result<(), String> {
+    let chosen = Lang::parse(&lang).ok_or_else(|| format!("unknown language: {lang}"))?;
+    lang::set_current(chosen);
+    if let Some(p) = state.pipeline.lock().unwrap().as_ref() {
+        p.set_lang(chosen);
+    }
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    lang::save(&dir, chosen).map_err(|e| e.to_string())
+}
+
+/// Runs `claude --version` and `claude auth status`: seconds of Node start-up, kept off the
+/// main thread so the window does not freeze.
+#[tauri::command]
+pub async fn claude_status() -> ClaudeStatus {
+    tauri::async_runtime::spawn_blocking(|| match claude_status::find_claude() {
+        Some(bin) => claude_status::check(&bin),
+        None => ClaudeStatus::Missing,
+    })
+    .await
+    .unwrap_or(ClaudeStatus::Missing)
+}
+
+#[tauri::command]
+pub fn open_claude_login() -> Result<(), String> {
+    let bin = claude_status::find_claude().ok_or(claude_missing())?;
+    claude_status::open_login(&bin).map_err(|e| tr_fmt!("Impossible d'ouvrir la connexion : {e}", "Cannot open the sign-in: {e}"))
+}
+
+/// Runs the missing first-launch steps, emitting `setup_progress` as it goes.
+#[tauri::command]
+pub async fn run_setup(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let path = app.path();
+    let data_dir = path.app_local_data_dir().map_err(|e| e.to_string())?;
+    let resources = path.resource_dir().map_err(|e| e.to_string())?;
+    let emitter = app.clone();
+    let tools = tauri::async_runtime::spawn_blocking(move || {
+        let gpu = setup::detect_nvidia();
+        setup::run(
+            &data_dir,
+            &resources,
+            &Manifest::bundled(),
+            gpu,
+            |step, fraction| {
+                let _ = emitter.emit(
+                    "setup_progress",
+                    json!({ "step": step, "fraction": fraction }),
+                );
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    *state.tools.lock().unwrap() = Some(tools);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn start_job(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vod: String,
+    twitch: Option<String>,
+) -> Result<(), String> {
+    let twitch = twitch
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty());
+    pipeline(&app, &state)?.start_job(vod, twitch)
+}
+
+#[tauri::command]
+pub fn send_message(state: State<'_, AppState>, text: String) -> Result<(), String> {
+    current(&state)?.send_message(text)
+}
+
+/// Sends `keep 1, 3, 5` through the same session.
+#[tauri::command]
+pub fn confirm_selection(state: State<'_, AppState>, ids: Vec<u32>) -> Result<(), String> {
+    current(&state)?.confirm_selection(ids)
+}
+
+#[tauri::command]
+pub fn cancel_job(state: State<'_, AppState>) {
+    if let Ok(p) = current(&state) {
+        p.cancel();
+    }
+}
+
+#[tauri::command]
+pub fn open_output(state: State<'_, AppState>) -> Result<(), String> {
+    let dir = current(&state)?.output_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| tr_fmt!("Dossier des clips inaccessible : {e}", "Clips folder unavailable: {e}"))?;
+    let opener = if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    // explorer.exe exits non-zero even when it opened the folder.
+    std::process::Command::new(opener)
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| tr_fmt!("Impossible d'ouvrir le dossier : {e}", "Cannot open the folder: {e}"))
+}
+
+fn claude_missing() -> &'static str {
+    tr("Claude Code n'est pas installé.", "Claude Code is not installed.")
+}
+
+/// The pipeline, made on first use: it needs the installed tools and Claude Code.
+fn pipeline(app: &AppHandle, state: &AppState) -> Result<Arc<Pipeline>, String> {
+    let mut slot = state.pipeline.lock().unwrap();
+    if let Some(p) = slot.as_ref() {
+        return Ok(p.clone());
+    }
+    let tools = state
+        .tools
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or(tr("L'installation n'est pas terminée.", "The installation is not finished."))?;
+    let claude_bin = claude_status::find_claude().ok_or(claude_missing())?;
+    let clips_dir = app
+        .path()
+        .video_dir()
+        .map_err(|e| e.to_string())?
+        .join("clips");
+    let emitter = app.clone();
+    let sink: Sink = Arc::new(move |event| emit(&emitter, event));
+    let p = Arc::new(Pipeline::new(
+        Config::for_tools(&tools, claude_bin, clips_dir),
+        sink,
+    ));
+    *slot = Some(p.clone());
+    Ok(p)
+}
+
+fn current(state: &AppState) -> Result<Arc<Pipeline>, String> {
+    state
+        .pipeline
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| tr("Aucune VOD en cours.", "No VOD in progress.").to_owned())
+}
+
+fn emit(app: &AppHandle, event: Event) {
+    let _ = match event {
+        Event::Phase { phase, busy } => app.emit("phase", json!({ "phase": phase, "busy": busy })),
+        Event::Step(step) => app.emit("step", step),
+        Event::Say(text) => app.emit("say", text),
+        Event::Progress(line) => app.emit("progress", line),
+        Event::Quota {
+            five_hour,
+            seven_day,
+        } => app.emit(
+            "quota",
+            json!({ "five_hour": five_hour, "seven_day": seven_day }),
+        ),
+        Event::Moments(payload) => app.emit("moments", payload),
+        Event::Done { ok, message, files } => app.emit(
+            "done",
+            json!({ "ok": ok, "message": message, "files": files }),
+        ),
+    };
+}

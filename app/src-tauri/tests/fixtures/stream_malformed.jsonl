@@ -1,0 +1,6 @@
+{"type":"assistant","message":{"content":[{"type":"text","text":"cut
+not json at all
+{"type":"assistant","message":"oops"}
+[1,2,3]
+
+{"type":"result"}

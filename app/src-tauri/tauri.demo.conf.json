@@ -1,0 +1,13 @@
+{
+  "build": {
+    "beforeDevCommand": "npm run dev -- --mode demo"
+  },
+  "app": {
+    "security": {
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$VIDEO/**", "$APPLOCALDATA/**", "**"]
+      }
+    }
+  }
+}

@@ -1,0 +1,372 @@
+"""Command-line entry point: python -m factory <command>."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import demo, page, prepare
+from .checks import outside_vod_problems, recipe_problems
+from .extract import extract
+from .lang import tr
+from .media import FfmpegError, frame_sheets
+from .paths import WorkDir, local_path, open_path
+from .prepare import STEPS
+from .render import RenderError, render_clip
+from .schemas import Layout, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
+from .subtitles import apply_edits, clip_segments, clip_words
+from .transcribe import merge_window, retranscribe_window
+from .transcript import load as load_transcript
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="factory")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pr = sub.add_parser("prepare", help="audio, transcript, chat, alignment, hints, timeline")
+    pr.add_argument("vod")
+    pr.add_argument("--twitch")
+    pr.add_argument("--offset", type=float)
+    pr.add_argument("--force", action="append", default=[])
+
+    s = sub.add_parser("layouts")
+    s.add_argument("vod")
+    s.add_argument("--force", action="append", default=[])
+
+    s = sub.add_parser("page")
+    s.add_argument("vod")
+    s.add_argument("--no-open", action="store_true")
+
+    s = sub.add_parser("moments", help="print the validation data (moments, previews, stills) as JSON")
+    s.add_argument("vod")
+
+    s = sub.add_parser("check", help="validate an agent's JSON output")
+    s.add_argument("kind", choices=["moments", "recipe", "layout", "subs"])
+    s.add_argument("vod")
+    s.add_argument("id", nargs="?", type=int)
+
+    s = sub.add_parser("retranscribe", help="transcribe one passage again, louder (quiet cartoon speech)")
+    s.add_argument("vod")
+    s.add_argument("start", type=float)
+    s.add_argument("end", type=float)
+    s.add_argument("--gain", type=float, default=6.0)
+
+    s = sub.add_parser("subs", help="list the words a clip will show as subtitles (start:word)")
+    s.add_argument("vod")
+    s.add_argument("id", type=int)
+
+    s = sub.add_parser("words", help="the transcript's sentences over a period, word by word (start:word)")
+    s.add_argument("vod")
+    s.add_argument("start", type=float)
+    s.add_argument("end", type=float)
+
+    s = sub.add_parser("frames", help="contact sheets of the VOD over a period, to see what is on screen")
+    s.add_argument("vod")
+    s.add_argument("start", type=float)
+    s.add_argument("end", type=float)
+    s.add_argument("--every", type=float, default=3.0)
+
+    s = sub.add_parser("demo-snapshot", help="freeze this VOD's cache into dev/demo/ for the test environment")
+    s.add_argument("vod")
+    s.add_argument("--dest", type=local_path, default=None)
+
+    s = sub.add_parser("demo-render", help="re-render the demo snapshot's clips into dev/demo/out/ (no VOD needed)")
+    s.add_argument("--ids")
+    s.add_argument("--open", action="store_true")
+    s.add_argument("--dir", type=local_path, default=None)
+
+    for name in ("extract", "render"):
+        s = sub.add_parser(name)
+        s.add_argument("vod")
+        s.add_argument("--ids", required=True)
+    return p
+
+
+def _cmd_prepare(args, wd: WorkDir) -> int:
+    s = prepare.run(wd.vod, wd, args.twitch, args.offset, args.force)
+    print(prepare.summary(s))
+    # Machine-read by the skill and the GUI (stdout contract): never translated.
+    print(f"Clip language: {wd.language()}")
+    print(f"Work dir: {wd.dir}")
+    return 0
+
+
+def _subs_problems(wd: WorkDir, moment_id: int, edits) -> list[str]:
+    """Edits must point at words the clip actually shows (they break when the recipe's spans change)."""
+    ml = _load_moments(wd)
+    moment = next((m for m in ml.moments if m.id == moment_id), None) if ml else None
+    if moment is None:
+        return [f"subtitles {moment_id}: unknown moment"]
+    recipe = load_json(Recipe, wd.recipe(moment_id))
+    try:
+        apply_edits(clip_words(wd, moment, recipe.spans), edits, language=wd.language())
+    except ValueError as e:
+        return [tr(f"sous-titres {moment_id} : {e} parmi les mots affichés (relancer `factory subs`)",
+                   f"subtitles {moment_id}: {e} among the displayed words (re-run `factory subs`)")]
+    return []
+
+
+def _load_moments(wd: WorkDir):
+    ml = load_json(MomentList, wd.moments)
+    problems = outside_vod_problems(wd, "moments", [(m.start, m.end) for m in ml.moments])
+    for p in problems:
+        print(p, file=sys.stderr)
+    return None if problems else ml
+
+
+def _cmd_layouts(args, wd: WorkDir) -> int:
+    from . import layout
+
+    ml = _load_moments(wd)
+    if ml is None:
+        return 2
+    for m in ml.moments:
+        out = wd.layout(m.id)
+        src = wd.layout_src(m.id)
+        window = {"start": m.start, "end": m.end}
+        # Ids are reused across runs: an existing layout is kept only if it was computed for this window.
+        same = not src.exists() or json.loads(src.read_text()) == window
+        if out.exists() and same and "layouts" not in args.force:
+            continue
+        frames = layout.sample_frames(wd.vod, m.start, m.end)
+        if not frames:
+            print(tr(f"moment {m.id} : aucune image lisible entre {m.start:.1f} et {m.end:.1f} s",
+                     f"moment {m.id}: no readable frame between {m.start:.1f} and {m.end:.1f} s"), file=sys.stderr)
+            return 2
+        lay = layout.detect(frames, m.id)
+        out.write_text(lay.model_dump_json(indent=2))
+        src.write_text(json.dumps(window))
+        layout.debug_still(frames[len(frames) // 2], lay, wd.layout_debug(m.id))
+        print(f"moment {m.id}: {lay.scene} (confidence {lay.confidence:.2f})")
+    return 0
+
+
+def _cmd_page(args, wd: WorkDir) -> int:
+    if _load_moments(wd) is None:
+        return 2
+    out = page.build(wd)
+    print(tr(f"Page de validation : {out}", f"Validation page: {out}"))
+    if not args.no_open:
+        page.open_in_browser(out)
+    return 0
+
+
+def _cmd_moments(args, wd: WorkDir) -> int:
+    if _load_moments(wd) is None:
+        return 2
+    def progress(i: int, total: int) -> None:
+        print(tr(f"Aperçu du moment {i}/{total}…", f"Previewing moment {i}/{total}…"), file=sys.stderr, flush=True)
+
+    print(json.dumps(page.build_assets(wd, progress), ensure_ascii=False))
+    return 0
+
+
+def _selected_ids(args, ml) -> list[int] | None:
+    """The --ids list, checked against the validated moments; prints a French sentence and returns None if not."""
+    raw = [x.strip() for x in args.ids.split(",") if x.strip()]
+    bad = [x for x in raw if not x.lstrip("-").isdigit()]
+    if bad:
+        print(tr(f"--ids : « {bad[0]} » n'est pas un numéro de moment (attendu : des nombres séparés par des virgules, "
+                 f"ex. 1,3)", f"--ids: \"{bad[0]}\" is not a moment number (expected comma-separated numbers, e.g. 1,3)"),
+              file=sys.stderr)
+        return None
+    ids = [int(x) for x in raw]
+    known = sorted(m.id for m in ml.moments)
+    unknown = [i for i in ids if i not in known]
+    if unknown:
+        print(tr(f"moment {unknown[0]} inconnu (moments de moments.json : {', '.join(map(str, known))})",
+                 f"unknown moment {unknown[0]} (moments in moments.json: {', '.join(map(str, known))})"), file=sys.stderr)
+        return None
+    return ids
+
+
+def _cmd_extract(args, wd: WorkDir) -> int:
+    ml = _load_moments(wd)
+    if ml is None:
+        return 2
+    ids = _selected_ids(args, ml)
+    if ids is None:
+        return 2
+    by_id = {m.id: m for m in ml.moments}
+    for i in ids:
+        m = by_id[i]
+        out = wd.extract(i)
+        extract(wd.vod, m.start, m.end, out)
+        print(tr(f"moment {i} extrait : {out}", f"moment {i} extracted: {out}"))
+    return 0
+
+
+def _cmd_render(args, wd: WorkDir) -> int:
+    ml = _load_moments(wd)
+    ids = _selected_ids(args, ml) if ml else None
+    if ids is None:
+        return 2
+    failed = 0
+    for i in ids:
+        try:  # render_clip validates the recipe and the subtitle edits itself
+            print(f"clip {i}: {render_clip(wd, i)}")
+        except (SchemaError, RenderError) as e:
+            print(str(e), file=sys.stderr)
+            failed += 1
+    return 2 if failed else 0
+
+
+def _cmd_subs(args, wd: WorkDir) -> int:
+    ml = _load_moments(wd)
+    if ml is None:
+        return 2
+    moment = next((m for m in ml.moments if m.id == args.id), None)
+    if moment is None:
+        print(tr(f"moment {args.id} inconnu", f"unknown moment {args.id}"), file=sys.stderr)
+        return 2
+    recipe = load_json(Recipe, wd.recipe(args.id))
+    for ws in clip_segments(wd, moment, recipe.spans):
+        print(" ".join(f"{w.start:.2f}:{w.word.strip()}" for w in ws))
+    return 0
+
+
+def _cmd_words(args, wd: WorkDir) -> int:
+    # One sentence per line, whole even when it straddles the period: cuts fall between them.
+    for seg in load_transcript(wd.transcript):
+        if seg.end > args.start and seg.start < args.end:
+            words = " ".join(f"{w.start:.2f}:{w.word.strip()}" for w in seg.words)
+            print(f"[{seg.start:.2f}-{seg.end:.2f}] {words}")
+    return 0
+
+
+def _cmd_check(args, wd: WorkDir) -> int:
+    # Says so on success: a silent check left Claude unsure it had run.
+    if args.kind == "moments":
+        ml = _load_moments(wd)
+        if ml is None:
+            return 2
+        print(f"OK: {len(ml.moments)} moments")
+        return 0
+    if args.id is None:
+        print(tr("check recipe|layout|subs : id requis", "check recipe|layout|subs: id required"), file=sys.stderr)
+        return 2
+    # kind -> (model, path of the file, extra checks on the loaded object)
+    model, path, extra = {
+        "recipe": (Recipe, wd.recipe, lambda obj: recipe_problems(wd, obj)),
+        "layout": (Layout, wd.layout, lambda obj: []),
+        "subs": (SubtitleEdits, wd.subs, lambda obj: _subs_problems(wd, args.id, obj)),
+    }[args.kind]
+    problems = extra(load_json(model, path(args.id)))
+    for p in problems:
+        print(p, file=sys.stderr)
+    if problems:
+        return 2
+    print("OK")
+    return 0
+
+
+def _cmd_retranscribe(args, wd: WorkDir) -> int:
+    if not wd.transcript.exists() or not wd.audio_mix.exists():
+        print(tr("transcription absente : lancer `prepare` d'abord", "transcript missing: run `prepare` first"), file=sys.stderr)
+        return 2
+    new = retranscribe_window(wd.audio_mix, args.start, args.end, args.gain, language=wd.language())
+    data = json.loads(wd.transcript.read_text(encoding="utf-8"))
+    data["segments"] = merge_window(data["segments"], new, args.start, args.end)
+    wd.transcript.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    for seg in new:
+        print(f"{seg['start']:.1f}-{seg['end']:.1f} {seg['text']}")
+    return 0
+
+
+def _cmd_frames(args, wd: WorkDir) -> int:
+    if args.end <= args.start or args.every <= 0:
+        print(tr("frames : début < fin et --every > 0 requis", "frames: start < end and --every > 0 required"), file=sys.stderr)
+        return 2
+    out = wd.dir / "frames" / f"{args.start:.0f}-{args.end:.0f}"
+    for path, first, last in frame_sheets(wd.vod, args.start, args.end, args.every, out):
+        print(tr(f"{path} : de {first:.0f} s à {last:.0f} s (une image toutes les {args.every:g} s, heure VOD sur chaque image)",
+                 f"{path}: from {first:.0f} s to {last:.0f} s (one frame every {args.every:g} s, VOD time on each frame)"))
+    return 0
+
+
+def _cmd_demo_snapshot(args, wd: WorkDir) -> int:
+    def progress(i: int, total: int) -> None:
+        print(tr(f"Aperçu du moment {i}/{total}…", f"Previewing moment {i}/{total}…"), file=sys.stderr, flush=True)
+
+    try:
+        dest, warning = demo.snapshot(wd, args.dest or demo.DEMO_DIR, progress)
+    except demo.DemoError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    if warning:
+        print(warning, file=sys.stderr)
+    print(tr(f"Snapshot de démo : {dest}", f"Demo snapshot: {dest}"))
+    return 0
+
+
+def _cmd_demo_render(args) -> int:
+    raw = [x.strip() for x in (args.ids or "").split(",") if x.strip()]
+    if not all(x.isdigit() for x in raw):
+        print(tr("--ids : des numéros de moment séparés par des virgules, ex. 1,3",
+                 "--ids: comma-separated moment numbers, e.g. 1,3"), file=sys.stderr)
+        return 2
+    try:
+        clips = demo.render_demo(args.dir or demo.DEMO_DIR, [int(x) for x in raw] or None)
+    except (demo.DemoError, SchemaError, RenderError) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    except FfmpegError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    for clip in clips:  # render names clips <id:02d>_<title>.mp4
+        print(f"clip {int(clip.stem.split('_')[0])}: {clip}")
+        if args.open:
+            open_path(clip)
+    return 0
+
+
+# Commands that run without a VOD.
+_NO_VOD_COMMANDS = {"demo-render": _cmd_demo_render}
+
+COMMANDS = {"prepare": _cmd_prepare, "layouts": _cmd_layouts, "page": _cmd_page, "moments": _cmd_moments,
+            "extract": _cmd_extract, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
+            "retranscribe": _cmd_retranscribe, "frames": _cmd_frames,
+            "demo-snapshot": _cmd_demo_snapshot}
+
+
+_FORCE_STEPS = {"prepare": STEPS, "layouts": ["layouts"]}
+
+
+def _force_utf8() -> None:
+    """French text and accented JSON must survive a Windows console code page when output is a pipe."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+        except (AttributeError, ValueError, OSError):
+            pass  # not a TextIOWrapper, or already closed
+
+
+def main(argv: list[str] | None = None, work_root: Path | None = None) -> int:
+    _force_utf8()
+    args = build_parser().parse_args(argv)
+    valid = _FORCE_STEPS[args.cmd] if args.cmd in _FORCE_STEPS else None
+    bad = [f for f in getattr(args, "force", []) if valid is not None and f not in valid]
+    if bad:
+        print(tr(f"--force : étape inconnue « {bad[0]} ». Étapes valides : {', '.join(valid)}",
+                 f"--force: unknown step \"{bad[0]}\". Valid steps: {', '.join(valid)}"), file=sys.stderr)
+        return 2
+    if args.cmd in _NO_VOD_COMMANDS:
+        return _NO_VOD_COMMANDS[args.cmd](args)
+    vod = local_path(args.vod)
+    if not vod.exists():
+        print(tr(f"VOD introuvable : {vod}", f"VOD not found: {vod}"), file=sys.stderr)
+        return 2
+    # Only prepare makes a cache: the other commands need one and must not leave an empty one behind.
+    wd = WorkDir(vod, root=work_root) if args.cmd == "prepare" else WorkDir.existing(vod, root=work_root)
+    if wd is None:
+        print(tr("pas de cache pour cette VOD : lancer `prepare` d'abord", "no cache for this VOD: run `prepare` first"),
+              file=sys.stderr)
+        return 2
+    try:
+        return COMMANDS[args.cmd](args, wd)
+    except SchemaError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    except FfmpegError as e:
+        print(str(e), file=sys.stderr)
+        return 1

@@ -1,0 +1,34 @@
+@echo off
+rem Stands in for `uv run python -m factory` in the pipeline tests.
+rem FAKE_FACTORY_LOG gets the arguments of every call on one line.
+chcp 65001 >nul
+if defined FAKE_FACTORY_LOG (
+  >>"%FAKE_FACTORY_LOG%" echo %*
+  >>"%FAKE_FACTORY_LOG%" echo FACTORY_LANG=%FACTORY_LANG%
+)
+if "%1"=="prepare" goto prepare
+if "%1"=="moments" goto moments
+if "%1"=="render" goto render
+exit /b 0
+:prepare
+if "%FAKE_FACTORY%"=="sleep" (
+  start /b "" ping -n 60 127.0.0.1
+  ping -n 60 127.0.0.1 >nul
+)
+echo Transcription… 1>&2
+echo VOD of 5 min, 3 chat messages.
+echo Work dir: %FAKE_WORK_DIR%
+exit /b 0
+:moments
+echo Previewing moment 1/1… 1>&2
+if not exist "%FAKE_MOMENTS%" exit /b 2
+type "%FAKE_MOMENTS%"
+exit /b 0
+:render
+echo clip 1: %FAKE_WORK_DIR%\1.mp4
+if "%FAKE_FACTORY%"=="render_fail" (
+  echo clip 3: subtitles: unknown word 12 1>&2
+  exit /b 2
+)
+echo clip 3: %FAKE_WORK_DIR%\3.mp4
+exit /b 0

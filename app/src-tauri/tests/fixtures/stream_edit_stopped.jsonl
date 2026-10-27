@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","cwd":"C:\clip-factory","session_id":"sess-1","tools":["Agent","Bash","Read"]}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_e1","name":"Agent","input":{"description":"Write clip edit recipes","subagent_type":"clip-editor","prompt":"Validated ids: 1"}}]},"parent_tool_use_id":null,"session_id":"sess-1"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_e1","content":"No recipe written: Bash was denied."}]},"parent_tool_use_id":null,"session_id":"sess-1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The edit is stuck: clip-editor could not write the recipes."}]},"parent_tool_use_id":null,"session_id":"sess-1"}
+{"type":"result","subtype":"success","is_error":false,"result":"The edit is stuck: clip-editor could not write the recipes.","session_id":"sess-1"}

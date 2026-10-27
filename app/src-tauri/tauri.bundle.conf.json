@@ -1,0 +1,25 @@
+{
+  "bundle": {
+    "targets": [
+      "nsis"
+    ],
+    "resources": {
+      "../../factory": "factory",
+      "../../models": "models",
+      "../../pyproject.toml": "pyproject.toml",
+      "../../uv.lock": "uv.lock",
+      "../../.python-version": ".python-version",
+      "resources/uv.exe": "uv.exe",
+      "../../.claude/agents": ".claude/agents",
+      "../../.claude/skills": ".claude/skills"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
+  }
+}

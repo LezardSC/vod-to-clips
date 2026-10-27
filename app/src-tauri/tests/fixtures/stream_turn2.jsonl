@@ -1,0 +1,14 @@
+{"type":"system","subtype":"init","cwd":"C:\\clip-factory","session_id":"sess-1","tools":["Agent","Bash","Read"]}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_b1","name":"Bash","input":{"command":"uv run python -m factory layouts \"D:/vods/été 2026.mp4\""}}]},"parent_tool_use_id":null,"session_id":"sess-1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_a1","name":"Agent","input":{"description":"Check layouts","subagent_type":"layout-checker","prompt":"Moment ids: 1, 2, 3, 4."}}]},"parent_tool_use_id":null,"session_id":"sess-1"}
+{"type":"system","subtype":"task_started","task_id":"t1","tool_use_id":"toolu_a1","subagent_type":"layout-checker","is_backgrounded":true,"session_id":"sess-1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The layout-checker is running, I'll tell you more as soon as it's done."}]},"parent_tool_use_id":null,"session_id":"sess-1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_s1","name":"Read","input":{"file_path":"work/x/layouts/1.jpg"}}]},"parent_tool_use_id":"toolu_a1","agent_id":"t1","subagent_type":"layout-checker","session_id":"sess-1"}
+{"type":"system","subtype":"task_progress","task_id":"t1","session_id":"sess-1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"- 1: ok. The boxes fit."}]},"parent_tool_use_id":"toolu_a1","agent_id":"t1","subagent_type":"layout-checker","session_id":"sess-1"}
+{"type":"result","subtype":"success","is_error":false,"result":"The layout-checker is running, I'll tell you more as soon as it's done.","session_id":"sess-1"}
+{"type":"system","subtype":"task_notification","task_id":"t1","tool_use_id":"toolu_a1","status":"completed","summary":"- 1: ok.","session_id":"sess-1"}
+{"type":"system","subtype":"init","cwd":"C:\\clip-factory","session_id":"sess-1","tools":["Agent","Bash","Read"]}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_b2","name":"Bash","input":{"command":"uv run python -m factory moments \"D:/vods/été 2026.mp4\""}}]},"parent_tool_use_id":null,"session_id":"sess-1"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"There are 4 moments to validate. Which ones to keep?"}]},"parent_tool_use_id":null,"session_id":"sess-1"}
+{"type":"result","subtype":"success","is_error":false,"result":"There are 4 moments to validate. Which ones to keep?","session_id":"sess-1"}

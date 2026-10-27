@@ -1,0 +1,58 @@
+# VOD to Clips — how to use it
+
+## Run
+
+In a WSL terminal:
+
+```bash
+cd ~/vod-to-clips
+claude
+```
+
+Then in Claude Code:
+
+```text
+/clips c:/vods/2026-10-21_14-11-18.mp4 https://www.twitch.tv/videos/XXXXXXXXXX
+```
+
+- The Twitch link is optional, but it brings the chat (better detection, chat bubbles in the clips). Twitch VODs expire after a few weeks: run the factory soon after the live.
+- If the alignment with Twitch fails, you can give the offset by hand as a 3rd argument (in seconds).
+- Add `--lang fr` for a French stream: a new VOD is then transcribed in French and its clips written in French, and Claude and the factory talk to you in French (English by default). A VOD keeps the language it was first prepared in; `--force transcribe` with the other language redoes it.
+- The command runs on Sonnet. No need for Opus.
+
+## Requirements
+
+- The Twitch chat and the audio alignment use TwitchDownloaderCLI. Put its path in the `TWITCH_DOWNLOADER` environment variable, for example in `~/.bashrc`:
+
+  ```bash
+  export TWITCH_DOWNLOADER="/mnt/c/Path/To/TwitchDownloaderCLI.exe"
+  ```
+
+  Without this variable, the VOD is processed without chat (everything else works).
+
+## Steps
+
+1. **Preparation** (10 to 30 min the first time): audio, Whisper transcription on the GPU, chat, alignment. Running `/clips` again on the same VOD does not redo this work.
+2. **Validation page** in your browser: a video preview, the image of the vertical render and the proposed hook for each moment.
+3. **You answer in Claude**, in plain words: "keep 1, 3 and 5; start 3 ten seconds earlier; on 2 the camera is bottom left".
+4. **Finished clips** in `d:/clips/<date>/`:
+   - `01_title.mp4`: the clip;
+   - `01_title.txt`: the title and description to post;
+   - `01_title_safezone.png`: a check image showing in red the areas TikTok covers.
+
+## Better quality (OBS)
+
+**Separate mic track** (more reliable joke-pause detection, subtitles without the content's voices):
+
+1. Settings → Output → Output Mode: **Advanced**.
+2. Recording tab → Audio Track: tick **1** and **2**.
+3. Audio Mixer → gear → **Advanced Audio Properties**: mic on tracks **1 and 2**, every other source on track **1** only.
+4. Recording format: MKV or fragmented MP4.
+
+**Full-quality webcam** (optional): the free OBS plugin *Source Record*.
+
+## For the curious
+
+- Cache of each VOD: `~/vod-to-clips/work/<VOD name>/`.
+- Tests: `uv run pytest -q`.
+- Design: `docs/2026-10-21-clip-factory-design.md`.
