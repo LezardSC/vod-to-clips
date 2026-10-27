@@ -97,6 +97,16 @@ def publish(wd: WorkDir, moment_id: int, video: Path, safezone: Path, recipe: Re
     mp4 = out_dir / f"{moment_id:02d}_{slug(recipe.post_title)}.mp4"
     png = out_dir / f"{mp4.stem}_safezone.png"
     txt = mp4.with_suffix(".txt")
+    # Whatever still sits on the target names was not retired above (another VOD of the same date, or files the
+    # record does not know): keep it as a version rather than overwrite it.
+    if any(p.exists() for p in (mp4, txt, png)):
+        previous = out_dir / "previous"
+        previous.mkdir(exist_ok=True)
+        v = next_version(previous, mp4.stem)
+        for src, name in ((mp4, f"{mp4.stem}.v{v}.mp4"), (txt, f"{mp4.stem}.v{v}.txt"),
+                           (png, f"{mp4.stem}.v{v}_safezone.png")):
+            if src.exists():
+                _move(src, previous / name)
     _move(video, mp4)
     _move(safezone, png)
     txt.write_text(f"{recipe.post_title}\n\n{recipe.post_description}\n", encoding="utf-8")
