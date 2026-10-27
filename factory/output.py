@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shutil
 import unicodedata
 from pathlib import Path
 
@@ -114,5 +115,43 @@ def publish(wd: WorkDir, moment_id: int, video: Path, safezone: Path, recipe: Re
     rec = _read_rendered(wd)
     rec.clips[moment_id] = ClipFiles(mp4=str(mp4), txt=str(txt), safezone=str(png), recipe=recipe.model_dump(),
                                      subs=json.loads(subs.read_text(encoding="utf-8")) if subs.exists() else None)
+    save_rendered(wd, rec)
+    return mp4
+
+
+def retitle(wd: WorkDir, moment_id: int) -> Path:
+    """Title/description-only change: keep the current files as a version, rename them to the recipe's new title."""
+    rec = load_rendered(wd)
+    clip = rec.clips.get(moment_id)
+    if clip is None:
+        raise OutputError(tr(f"moment {moment_id} : aucun clip publié", f"moment {moment_id}: no published clip"))
+    try:
+        recipe = load_json(Recipe, wd.recipe(moment_id))
+    except SchemaError as e:
+        raise OutputError(str(e)) from e
+    old_mp4, old_txt, old_png = Path(clip.mp4), Path(clip.txt), Path(clip.safezone)
+    previous = wd.output_dir / "previous"
+    previous.mkdir(parents=True, exist_ok=True)
+    v = next_version(previous, old_mp4.stem)
+    for src, name in ((old_mp4, f"{old_mp4.stem}.v{v}.mp4"), (old_txt, f"{old_mp4.stem}.v{v}.txt"),
+                      (old_png, f"{old_mp4.stem}.v{v}_safezone.png")):
+        if src.exists():
+            shutil.copy2(src, previous / name)
+    mp4 = wd.output_dir / f"{moment_id:02d}_{slug(recipe.post_title)}.mp4"
+    png = wd.output_dir / f"{mp4.stem}_safezone.png"
+    txt = mp4.with_suffix(".txt")
+    if mp4 != old_mp4:
+        for src, dst in ((old_mp4, mp4), (old_png, png)):
+            if dst.exists():
+                raise OutputError(tr(f"{dst.name} existe déjà", f"{dst.name} already exists"))
+        _move(old_mp4, mp4)
+        if old_png.exists():
+            _move(old_png, png)
+        if old_txt.exists() and old_txt != txt:
+            old_txt.unlink()
+    txt.write_text(f"{recipe.post_title}\n\n{recipe.post_description}\n", encoding="utf-8")
+    rec = _read_rendered(wd)
+    rec.clips[moment_id] = clip.model_copy(update={"mp4": str(mp4), "txt": str(txt), "safezone": str(png),
+                                                   "recipe": recipe.model_dump()})
     save_rendered(wd, rec)
     return mp4
