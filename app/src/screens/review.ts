@@ -62,8 +62,8 @@ export function showReview(
   root.innerHTML = `<h2>${t("resumeClips")}</h2>
     <div class="notice" hidden><p></p><details hidden><summary>${t("details")}</summary><div class="reply"></div></details></div>
     <div class="moments"></div>
-    <div class="chat"><p class="pending waiting" hidden>${t("previewPending")}</p>
-    <form><input name="note" placeholder="${t("chatPlaceholder")}" autocomplete="off">
+    <div class="chat"><p class="pending waiting" hidden>${t("clipsPending")}</p>
+    <form><input name="note" placeholder="${t("clipNotePlaceholder")}" autocomplete="off">
     <button id="send-clips" type="button" disabled>${t("sendClipChanges")}</button>
     <button id="finish" type="button">${t("finished")}</button>
     <button id="cancel" type="button" hidden>${t("cancel")}</button></form></div>`;
@@ -91,7 +91,7 @@ export function showReview(
     cancel.hidden = !busy;
   };
   const draw = (shown: Clip[]) => {
-    list.replaceChildren(...(shown.length ? shown.map((c) => card(c, sync)) : [el("p", "empty", t("noMoments"))]));
+    list.replaceChildren(...(shown.length ? shown.map((c) => card(c, sync)) : [el("p", "empty", t("noClips"))]));
     lock();
     sync();
   };
