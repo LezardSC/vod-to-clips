@@ -105,3 +105,10 @@ def test_prune_subs_command_then_check_passes(wd, capsys):  # noqa: F811
     assert main(["prune-subs", str(wd.vod), "1"], work_root=root) == 0
     assert "censor 3.50 removed" in capsys.readouterr().out
     assert main(["check", "subs", str(wd.vod), "1"], work_root=root) == 0
+
+
+def test_content_zoom_focus_change_is_reported():
+    def z(x):
+        return R(zooms=[{"start": 105, "end": 106, "target": "content", "focus": {"x": x, "y": 0, "w": 100, "h": 50}}])
+    assert recipe_changes(z(0), z(10)) == [
+        "zoom -105.00-106.00 content focus 0,0,100,50", "zoom +105.00-106.00 content focus 10,0,100,50"]

@@ -21,8 +21,16 @@ def _gaps(spans: list[dict]) -> list[tuple[float, float]]:
 
 
 def _zooms(r: dict) -> list[str]:
-    return [f"{_t(z['start'])}-{_t(z['end'])}" + (f" {z['target']}" if z.get("target", "face") != "face" else "")
-            for z in r.get("zooms", [])]
+    def one(z: dict) -> str:
+        line = f"{_t(z['start'])}-{_t(z['end'])}"
+        if z.get("target", "face") != "face":
+            line += f" {z['target']}"
+        if z.get("focus"):
+            f = z["focus"]
+            line += f" focus {f['x']},{f['y']},{f['w']},{f['h']}"
+        return line
+
+    return [one(z) for z in r.get("zooms", [])]
 
 
 def recipe_changes(old: dict, new: dict) -> list[str]:
