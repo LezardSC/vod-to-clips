@@ -367,3 +367,21 @@ def test_render_censors_in_the_vod_language_not_the_setting(wd, monkeypatch):
     render_clip(wd, 1)
     ass = (wd.dir / "render" / "1" / "subs.ass").read_text(encoding="utf-8")
     assert "r***" in ass and "rape" not in ass
+
+
+@pytest.mark.slow
+def test_failed_render_keeps_current_clip(wd, monkeypatch):
+    from factory import render
+    from factory.media import FfmpegError
+    from factory.render import RenderError
+    write_recipe(wd)
+    first = render_clip(wd, 1)
+
+    def boom(*a, **kw):
+        raise FfmpegError("ffmpeg", "boom")
+
+    monkeypatch.setattr(render, "ffmpeg", boom)
+    with pytest.raises(RenderError):
+        render_clip(wd, 1)
+    assert first.exists()
+    assert not (wd.output_dir / "previous").exists()

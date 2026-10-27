@@ -1,0 +1,111 @@
+import json
+import shutil
+
+import pytest
+
+from conftest import moment_dict, recipe_dict
+from factory import config, output
+from factory.output import OutputError, load_rendered, publish, retire
+from factory.paths import WorkDir
+from factory.schemas import Recipe
+
+
+def _recipe(title="Le titre test"):
+    return Recipe.model_validate(recipe_dict(spans=[{"start": 1.0, "end": 9.0}], hook="Hook",
+                                             post_title=title, post_description="Une description. #test"))
+
+
+@pytest.fixture
+def wd(mono_track_vod, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CLIPS_ROOT", tmp_path / "clips")
+    return WorkDir(mono_track_vod, root=tmp_path / "work")
+
+
+@pytest.fixture
+def other_wd(mono_track_vod, tmp_path, wd):
+    # Same VOD date, hence the same output folder, but another work dir.
+    return WorkDir(mono_track_vod, root=tmp_path / "work2")
+
+
+def _pub(wd, tmp_path, data, title="Le titre test", i=1):
+    video, png = tmp_path / "clip.mp4", tmp_path / "safezone.png"
+    video.write_bytes(data)
+    png.write_bytes(b"png" + data)
+    return publish(wd, i, video, png, _recipe(title))
+
+
+def test_publish_first_time_writes_current_files(wd, tmp_path):
+    out = _pub(wd, tmp_path, b"one")
+    assert out == wd.output_dir / "01_le-titre-test.mp4"
+    assert out.read_bytes() == b"one"
+    assert out.with_suffix(".txt").read_text(encoding="utf-8") == "Le titre test\n\nUne description. #test\n"
+    assert (wd.output_dir / "01_le-titre-test_safezone.png").exists()
+    assert load_rendered(wd).clips[1].mp4 == str(out)
+    assert not (wd.output_dir / "previous").exists()
+
+
+def test_publish_again_moves_old_version_to_previous(wd, tmp_path):
+    _pub(wd, tmp_path, b"one")
+    _pub(wd, tmp_path, b"two")
+    prev = wd.output_dir / "previous"
+    assert (prev / "01_le-titre-test.v1.mp4").read_bytes() == b"one"
+    assert (prev / "01_le-titre-test.v1.txt").exists()
+    assert (prev / "01_le-titre-test.v1_safezone.png").read_bytes() == b"pngone"
+    out = _pub(wd, tmp_path, b"three")
+    assert (prev / "01_le-titre-test.v2.mp4").read_bytes() == b"two"
+    assert out.read_bytes() == b"three"
+
+
+def test_title_change_renames_and_versions_old_name(wd, tmp_path):
+    _pub(wd, tmp_path, b"a", title="A")
+    out = _pub(wd, tmp_path, b"b", title="B")
+    assert out.name == "01_b.mp4"
+    assert (wd.output_dir / "previous" / "01_a.v1.mp4").exists()
+    assert not (wd.output_dir / "01_a.mp4").exists()
+
+
+def test_versions_never_collide_across_vods_same_date(wd, other_wd, tmp_path):
+    for w in (wd, other_wd):
+        _pub(w, tmp_path, b"x")
+        _pub(w, tmp_path, b"y")
+    prev = wd.output_dir / "previous"
+    assert (prev / "01_le-titre-test.v1.mp4").exists()
+    assert (prev / "01_le-titre-test.v2.mp4").exists()
+
+
+def test_record_ignores_missing_files(wd, tmp_path):
+    out = _pub(wd, tmp_path, b"x")
+    out.unlink()
+    assert load_rendered(wd).clips == {}
+    assert retire(wd, 1) == []
+
+
+def test_snapshot_holds_recipe_and_subs(wd, tmp_path):
+    wd.subs(1).write_text(json.dumps({"edits": []}), encoding="utf-8")
+    _pub(wd, tmp_path, b"x")
+    c = load_rendered(wd).clips[1]
+    assert c.recipe["post_title"] == "Le titre test"
+    assert c.subs == {"edits": []}
+
+
+def test_legacy_record_rebuilt_from_recipes(wd, tmp_path):
+    (wd.recipes_dir / "1.json").write_text(json.dumps(recipe_dict(
+        spans=[{"start": 1.0, "end": 9.0}], hook="Hook", post_title="Le titre test", post_description="d")))
+    wd.output_dir.mkdir(parents=True)
+    mp4 = wd.output_dir / "01_le-titre-test.mp4"
+    mp4.write_bytes(b"old")
+    assert not wd.rendered.exists()
+    c = load_rendered(wd).clips[1]
+    assert c.mp4 == str(mp4) and c.recipe is None
+    assert wd.rendered.exists()
+
+
+def test_retire_locked_file_reports_it(wd, tmp_path, monkeypatch):
+    _pub(wd, tmp_path, b"x")
+
+    def locked(src, dst):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(output.os, "replace", locked)
+    with pytest.raises(OutputError, match="01_le-titre-test.mp4"):
+        retire(wd, 1)
