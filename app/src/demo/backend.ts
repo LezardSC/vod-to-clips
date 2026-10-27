@@ -202,6 +202,7 @@ export function createDemo(opts: {
       await play([reply, busy(phase.kind, false)]);
     },
     confirmSelection: (ids) => confirm(ids),
+    resumeJob: async () => {}, // the resume scenarios come with the demo scenarios
     cancelJob: async () => {
       generation += 1;
       emit("phase", { phase: { kind: "Idle" }, busy: false });
