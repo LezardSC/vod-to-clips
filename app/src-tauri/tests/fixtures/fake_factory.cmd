@@ -9,6 +9,15 @@ if defined FAKE_FACTORY_LOG (
 if "%1"=="prepare" goto prepare
 if "%1"=="moments" goto moments
 if "%1"=="render" goto render
+if "%1"=="clips" goto clips
+rem retire and anything else: nothing to do.
+exit /b 0
+:clips
+if not defined FAKE_CLIPS goto no_clips
+type "%FAKE_CLIPS%"
+exit /b 0
+:no_clips
+echo {"moments":0,"clips":[]}
 exit /b 0
 :prepare
 if "%FAKE_FACTORY%"=="sleep" (

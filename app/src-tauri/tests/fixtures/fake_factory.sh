@@ -17,6 +17,16 @@ case "$1" in
     echo "Previewing moment 1/1…" >&2
     cat "$FAKE_MOMENTS" || exit 2
     ;;
+  clips)
+    if [ -n "$FAKE_CLIPS" ]; then
+      cat "$FAKE_CLIPS"
+    else
+      echo '{"moments":0,"clips":[]}'
+    fi
+    ;;
+  retire)
+    exit 0
+    ;;
   render)
     if [ "$FAKE_FACTORY" = "render_fail" ]; then
       echo "clip 1: $FAKE_WORK_DIR/1.mp4"

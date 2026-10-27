@@ -25,6 +25,7 @@ pub fn run() {
             commands::start_job,
             commands::send_message,
             commands::confirm_selection,
+            commands::resume_job,
             commands::cancel_job,
             commands::open_output,
             commands::get_lang,
