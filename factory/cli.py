@@ -94,6 +94,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("vod")
     s.add_argument("id", type=int)
 
+    s = sub.add_parser("diff", help="what changed in a clip's recipe and subtitle edits since its last render")
+    s.add_argument("vod")
+    s.add_argument("id", type=int)
+
+    s = sub.add_parser("prune-subs", help="remove subtitle edits on words the clip no longer shows")
+    s.add_argument("vod")
+    s.add_argument("id", type=int)
+
     for name in ("extract", "render"):
         s = sub.add_parser(name)
         s.add_argument("vod")
@@ -277,6 +285,31 @@ def _cmd_retitle(args, wd: WorkDir) -> int:
     return 0
 
 
+def _cmd_diff(args, wd: WorkDir) -> int:
+    from .revision import recipe_changes, subs_changes
+
+    clip = output.load_rendered(wd).clips.get(args.id)
+    if clip is None:
+        print(tr(f"clip {args.id} : aucun clip publié", f"clip {args.id}: no published clip"), file=sys.stderr)
+        return 2
+    if clip.recipe is None:
+        print("no snapshot: rendered before 0.2.1")
+        return 0
+    new_recipe = load_json(Recipe, wd.recipe(args.id)).model_dump()
+    new_subs = json.loads(wd.subs(args.id).read_text(encoding="utf-8")) if wd.subs(args.id).exists() else None
+    lines = recipe_changes(clip.recipe, new_recipe) + subs_changes(clip.subs, new_subs)
+    print("\n".join(lines) if lines else "no change")
+    return 0
+
+
+def _cmd_prune_subs(args, wd: WorkDir) -> int:
+    from .revision import prune_subs
+
+    for line in prune_subs(wd, args.id):
+        print(line)
+    return 0
+
+
 def _cmd_subs(args, wd: WorkDir) -> int:
     ml = _load_moments(wd)
     if ml is None:
@@ -423,7 +456,7 @@ COMMANDS = {"prepare": _cmd_prepare, "layouts": _cmd_layouts, "page": _cmd_page,
             "extract": _cmd_extract, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
             "retranscribe": _cmd_retranscribe, "cliptime": _cmd_cliptime, "frames": _cmd_frames,
             "demo-snapshot": _cmd_demo_snapshot, "clips": _cmd_clips, "retire": _cmd_retire,
-            "retitle": _cmd_retitle}
+            "retitle": _cmd_retitle, "diff": _cmd_diff, "prune-subs": _cmd_prune_subs}
 
 
 _FORCE_STEPS = {"prepare": STEPS, "layouts": ["layouts"]}
