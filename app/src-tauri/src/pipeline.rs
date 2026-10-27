@@ -370,7 +370,12 @@ impl Pipeline {
 
     /// `phase`: the phase the turn starts in, when it is not the current one.
     /// `kept`: the ids of a confirmed selection.
-    fn send(&self, text: String, phase: Option<Phase>, kept: Option<Vec<u32>>) -> Result<(), String> {
+    fn send(
+        &self,
+        text: String,
+        phase: Option<Phase>,
+        kept: Option<Vec<u32>>,
+    ) -> Result<(), String> {
         let (session, start, retire) = {
             let st = self.inner.lock();
             if st.busy {
@@ -589,7 +594,10 @@ impl Inner {
         // Nothing to resume: a stored session would only remember an unfinished selection.
         self.lock().job.as_mut().expect("job").session = None;
         self.set_phase(Phase::Selecting);
-        self.converse(start_prompt(&vod, twitch.as_deref(), self.lang(), None), None)
+        self.converse(
+            start_prompt(&vod, twitch.as_deref(), self.lang(), None),
+            None,
+        )
     }
 
     /// Acts on the choice made after `Event::Resume`.
@@ -607,7 +615,9 @@ impl Inner {
                 match self.show_clips()? {
                     Shown::Outcome(outcome) => Ok(outcome),
                     _ if self.cancelled() => Ok(Outcome::rest(Phase::Idle)),
-                    Shown::Unavailable(stderr) => Err(Failure::factory(cannot_read_clips(), stderr)),
+                    Shown::Unavailable(stderr) => {
+                        Err(Failure::factory(cannot_read_clips(), stderr))
+                    }
                 }
             }
             Start::Moments => {
@@ -637,7 +647,12 @@ impl Inner {
                     job.moments_shown = false;
                     job.clips_shown = false;
                 }
-                let prompt = start_prompt(&job.vod, job.twitch.as_deref(), self.lang(), Some(Start::New));
+                let prompt = start_prompt(
+                    &job.vod,
+                    job.twitch.as_deref(),
+                    self.lang(),
+                    Some(Start::New),
+                );
                 self.converse(prompt, None)
             }
         }
@@ -724,7 +739,8 @@ impl Inner {
                         },
                         None => {
                             self.set_phase(Phase::Selecting);
-                            prompt = start_prompt(&job.vod, job.twitch.as_deref(), self.lang(), None);
+                            prompt =
+                                start_prompt(&job.vod, job.twitch.as_deref(), self.lang(), None);
                             resume = None;
                         }
                     }
@@ -856,10 +872,13 @@ impl Inner {
             return Ok(Shown::Unavailable(out.stderr));
         }
         let payload: Value = serde_json::from_str(&out.stdout).map_err(|e| {
-            Failure::factory(tr(
-                "Les moments proposés sont illisibles.",
-                "The proposed moments are unreadable.",
-            ), e.to_string())
+            Failure::factory(
+                tr(
+                    "Les moments proposés sont illisibles.",
+                    "The proposed moments are unreadable.",
+                ),
+                e.to_string(),
+            )
         })?;
         let empty = payload["moments"].as_array().is_none_or(|m| m.is_empty());
         self.lock().job.as_mut().expect("job").moments_shown = true;
@@ -905,7 +924,11 @@ impl Inner {
         };
         let (run, rx) = claude::start(&cfg, prompt, resume).map_err(|e| Failure {
             reason: FailReason::Claude,
-            message: tr("Impossible de lancer Claude Code.", "Cannot start Claude Code.").into(),
+            message: tr(
+                "Impossible de lancer Claude Code.",
+                "Cannot start Claude Code.",
+            )
+            .into(),
             detail: Some(e.to_string()),
         })?;
         self.track(Running::Claude(run));
@@ -992,10 +1015,13 @@ impl Inner {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let (mut child, tree) = proc::spawn_tree(&mut cmd).map_err(|e| {
-            Failure::factory(tr(
-                "Impossible de lancer VOD to Clips.",
-                "Cannot start VOD to Clips.",
-            ), e.to_string())
+            Failure::factory(
+                tr(
+                    "Impossible de lancer VOD to Clips.",
+                    "Cannot start VOD to Clips.",
+                ),
+                e.to_string(),
+            )
         })?;
         self.track(Running::Factory(tree));
         let mut stdout = child.stdout.take().expect("piped stdout");
@@ -1259,7 +1285,10 @@ mod tests {
         assert!(log.contains("--twitch"), "{log}");
         assert_eq!(
             env.claude_calls()[0],
-            format!("/clips \"{}\" https://www.twitch.tv/videos/1 --gui --lang fr|", vod())
+            format!(
+                "/clips \"{}\" https://www.twitch.tv/videos/1 --gui --lang fr|",
+                vod()
+            )
         );
     }
 
@@ -1314,7 +1343,10 @@ mod tests {
         assert!(calls[1].ends_with("|sess-1"), "{}", calls[1]);
         assert_eq!(clips_events(&events).len(), 1, "{events:?}");
         let log = env.log();
-        assert!(log.rfind("clips").unwrap() > log.find("render").unwrap(), "{log}");
+        assert!(
+            log.rfind("clips").unwrap() > log.find("render").unwrap(),
+            "{log}"
+        );
     }
 
     #[test]
@@ -1385,8 +1417,16 @@ mod tests {
         let events = until_rest(&rx);
         assert_eq!(last_phase(&events), Phase::Validating);
         assert!(events.iter().any(|e| matches!(e, Event::Moments(_))));
-        assert_eq!(env.claude_calls().len(), 1, "no claude call before a message");
-        assert_eq!(load_session(&env.work()), None, "the stored session is forgotten");
+        assert_eq!(
+            env.claude_calls().len(),
+            1,
+            "no claude call before a message"
+        );
+        assert_eq!(
+            load_session(&env.work()),
+            None,
+            "the stored session is forgotten"
+        );
         p.confirm_selection(vec![1, 3]).unwrap();
         until_rest(&rx);
         // The stored session may predate the skill's review step: a new one picks the VOD up.
@@ -1610,7 +1650,10 @@ mod tests {
         until_rest(&rx);
         p.confirm_selection(vec![1]).unwrap();
         let events = until_rest(&rx);
-        assert!(matches!(last_phase(&events), Phase::Failed(_)), "{events:?}");
+        assert!(
+            matches!(last_phase(&events), Phase::Failed(_)),
+            "{events:?}"
+        );
         assert_eq!(
             env.claude_calls(),
             [
@@ -1648,10 +1691,21 @@ mod tests {
 
     #[test]
     fn start_prompt_always_passes_the_language() {
-        assert_eq!(start_prompt("v.mp4", None, Lang::Fr, None), "/clips \"v.mp4\" --gui --lang fr");
-        assert_eq!(start_prompt("v.mp4", None, Lang::En, None), "/clips \"v.mp4\" --gui --lang en");
         assert_eq!(
-            start_prompt("v.mp4", Some("https://www.twitch.tv/videos/1"), Lang::Fr, None),
+            start_prompt("v.mp4", None, Lang::Fr, None),
+            "/clips \"v.mp4\" --gui --lang fr"
+        );
+        assert_eq!(
+            start_prompt("v.mp4", None, Lang::En, None),
+            "/clips \"v.mp4\" --gui --lang en"
+        );
+        assert_eq!(
+            start_prompt(
+                "v.mp4",
+                Some("https://www.twitch.tv/videos/1"),
+                Lang::Fr,
+                None
+            ),
             "/clips \"v.mp4\" https://www.twitch.tv/videos/1 --gui --lang fr"
         );
     }
@@ -1871,7 +1925,9 @@ mod tests {
         assert!(phases(&events).contains(&Phase::Selecting), "{events:?}");
         let log = env.log();
         let retire = log.find("retire").expect("retire ran");
-        let start = log.find("--start new").expect("claude ran with --start new");
+        let start = log
+            .find("--start new")
+            .expect("claude ran with --start new");
         assert!(retire < start, "{log}");
         assert_eq!(
             env.claude_calls(),
@@ -1902,7 +1958,10 @@ mod tests {
     #[test]
     fn dead_session_in_a_review_round_bootstraps_clips_and_resends() {
         let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
-        let mut env = Env::new(&[("FAKE_CLAUDE", "dead_once"), ("FAKE_FIXTURE", turn1.as_str())]);
+        let mut env = Env::new(&[
+            ("FAKE_CLAUDE", "dead_once"),
+            ("FAKE_FIXTURE", turn1.as_str()),
+        ]);
         env.set_clips(ONE_CLIP);
         let (p, rx) = choosing(&env);
         p.resume_job(Start::Clips).unwrap();
