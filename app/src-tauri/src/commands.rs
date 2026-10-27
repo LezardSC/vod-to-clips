@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::claude_status::{self, ClaudeStatus};
 use crate::lang::{self, Lang, tr};
-use crate::pipeline::{Config, Event, Pipeline, Sink};
+use crate::pipeline::{Config, Event, Pipeline, Sink, Start};
 use crate::tr_fmt;
 use crate::setup::{self, Manifest, Tools};
 
@@ -109,6 +109,12 @@ pub fn confirm_selection(state: State<'_, AppState>, ids: Vec<u32>) -> Result<()
     current(&state)?.confirm_selection(ids)
 }
 
+/// The choice for a VOD with earlier work: `new`, `moments` or `clips`.
+#[tauri::command]
+pub fn resume_job(state: State<'_, AppState>, start: Start) -> Result<(), String> {
+    current(&state)?.resume_job(start)
+}
+
 #[tauri::command]
 pub fn cancel_job(state: State<'_, AppState>) {
     if let Ok(p) = current(&state) {
@@ -188,6 +194,10 @@ fn emit(app: &AppHandle, event: Event) {
             json!({ "five_hour": five_hour, "seven_day": seven_day }),
         ),
         Event::Moments(payload) => app.emit("moments", payload),
+        Event::Resume { moments, clips } => {
+            app.emit("resume", json!({ "moments": moments, "clips": clips }))
+        }
+        Event::Clips(payload) => app.emit("clips", payload),
         Event::Done { ok, message, files } => app.emit(
             "done",
             json!({ "ok": ok, "message": message, "files": files }),
