@@ -126,6 +126,7 @@ class WorkDir:
         self.hints = d / "hints.json"
         self.moments = d / "moments.json"
         self.state = d / "state.json"
+        self.rendered = d / "rendered.json"
         # Subdirectories are created once, here, not as a side effect of reading an attribute.
         self.timeline_dir, self.layouts_dir, self.extracts_dir, self.recipes_dir, self.subs_dir = (
             self._subdir(n) for n in ("timeline", "layouts", "extracts", "recipes", "subs"))

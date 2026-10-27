@@ -196,3 +196,17 @@ def load_json(model: type[T], path: Path) -> T:
             loc = ".".join(str(p) for p in err["loc"]) or "(root)"
             lines.append(f"  - {loc}: {err['msg']}")
         raise SchemaError("\n".join(lines)) from e
+
+
+class ClipFiles(_M):
+    """The files of one published clip; `recipe`/`subs` are the snapshot taken when it was published."""
+    mp4: str
+    txt: str
+    safezone: str
+    recipe: dict | None = None
+    subs: dict | None = None
+
+
+class RenderedClips(_M):
+    """What `render` has published for a VOD, by moment id (rendered.json)."""
+    clips: dict[int, ClipFiles] = {}

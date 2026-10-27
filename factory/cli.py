@@ -12,6 +12,7 @@ from .lang import tr
 from .media import FfmpegError, frame_sheets
 from .paths import WorkDir, local_path, open_path
 from .prepare import STEPS
+from .output import OutputError
 from .render import RenderError, render_clip
 from .schemas import Layout, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
 from .subtitles import apply_edits, clip_segments, clip_words
@@ -206,7 +207,7 @@ def _cmd_render(args, wd: WorkDir) -> int:
     for i in ids:
         try:  # render_clip validates the recipe and the subtitle edits itself
             print(f"clip {i}: {render_clip(wd, i)}")
-        except (SchemaError, RenderError) as e:
+        except (SchemaError, RenderError, OutputError) as e:
             print(str(e), file=sys.stderr)
             failed += 1
     return 2 if failed else 0
@@ -308,7 +309,7 @@ def _cmd_demo_render(args) -> int:
         return 2
     try:
         clips = demo.render_demo(args.dir or demo.DEMO_DIR, [int(x) for x in raw] or None)
-    except (demo.DemoError, SchemaError, RenderError) as e:
+    except (demo.DemoError, SchemaError, RenderError, OutputError) as e:
         print(str(e), file=sys.stderr)
         return 2
     except FfmpegError as e:
