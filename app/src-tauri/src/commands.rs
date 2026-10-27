@@ -8,8 +8,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::claude_status::{self, ClaudeStatus};
 use crate::lang::{self, Lang, tr};
 use crate::pipeline::{Config, Event, Pipeline, Sink, Start};
-use crate::tr_fmt;
 use crate::setup::{self, Manifest, Tools};
+use crate::tr_fmt;
 
 #[derive(Default)]
 pub struct AppState {
@@ -53,7 +53,12 @@ pub async fn claude_status() -> ClaudeStatus {
 #[tauri::command]
 pub fn open_claude_login() -> Result<(), String> {
     let bin = claude_status::find_claude().ok_or(claude_missing())?;
-    claude_status::open_login(&bin).map_err(|e| tr_fmt!("Impossible d'ouvrir la connexion : {e}", "Cannot open the sign-in: {e}"))
+    claude_status::open_login(&bin).map_err(|e| {
+        tr_fmt!(
+            "Impossible d'ouvrir la connexion : {e}",
+            "Cannot open the sign-in: {e}"
+        )
+    })
 }
 
 /// Runs the missing first-launch steps, emitting `setup_progress` as it goes.
@@ -125,7 +130,12 @@ pub fn cancel_job(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn open_output(state: State<'_, AppState>) -> Result<(), String> {
     let dir = current(&state)?.output_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| tr_fmt!("Dossier des clips inaccessible : {e}", "Clips folder unavailable: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        tr_fmt!(
+            "Dossier des clips inaccessible : {e}",
+            "Clips folder unavailable: {e}"
+        )
+    })?;
     let opener = if cfg!(windows) {
         "explorer"
     } else {
@@ -136,11 +146,19 @@ pub fn open_output(state: State<'_, AppState>) -> Result<(), String> {
         .arg(&dir)
         .spawn()
         .map(|_| ())
-        .map_err(|e| tr_fmt!("Impossible d'ouvrir le dossier : {e}", "Cannot open the folder: {e}"))
+        .map_err(|e| {
+            tr_fmt!(
+                "Impossible d'ouvrir le dossier : {e}",
+                "Cannot open the folder: {e}"
+            )
+        })
 }
 
 fn claude_missing() -> &'static str {
-    tr("Claude Code n'est pas installé.", "Claude Code is not installed.")
+    tr(
+        "Claude Code n'est pas installé.",
+        "Claude Code is not installed.",
+    )
 }
 
 /// The pipeline, made on first use: it needs the installed tools and Claude Code.
@@ -149,12 +167,10 @@ fn pipeline(app: &AppHandle, state: &AppState) -> Result<Arc<Pipeline>, String> 
     if let Some(p) = slot.as_ref() {
         return Ok(p.clone());
     }
-    let tools = state
-        .tools
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or(tr("L'installation n'est pas terminée.", "The installation is not finished."))?;
+    let tools = state.tools.lock().unwrap().clone().ok_or(tr(
+        "L'installation n'est pas terminée.",
+        "The installation is not finished.",
+    ))?;
     let claude_bin = claude_status::find_claude().ok_or(claude_missing())?;
     let clips_dir = app
         .path()
