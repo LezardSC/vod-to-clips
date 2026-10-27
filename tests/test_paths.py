@@ -5,6 +5,7 @@ import pytest
 
 from factory import config
 from factory.paths import WorkDir, local_path, native_path, open_path, vod_date
+from factory.schemas import SchemaError
 
 
 @pytest.mark.parametrize(
@@ -174,3 +175,12 @@ def test_old_work_dir_language_is_french(tmp_path):
     assert wd.language() == "fr"
     wd.mark_done("transcribe", source="mix", language="en")
     assert wd.language() == "en"
+
+
+def test_unknown_work_dir_language_is_a_clear_error(tmp_path):
+    vod = tmp_path / "2026-10-20_old.mp4"
+    vod.write_bytes(b"x")
+    wd = WorkDir(vod, root=tmp_path / "work")
+    wd.mark_done("transcribe", source="mix", language="xx")
+    with pytest.raises(SchemaError, match=r"unsupported clip language 'xx' in .*state\.json \(supported: en, fr\)"):
+        wd.language()
