@@ -1,7 +1,9 @@
 #!/bin/sh
 # Stands in for `claude` in the runner tests. FAKE_CLAUDE picks the behaviour.
 # FAKE_ARGS_LOG gets one line per call: the prompt, then the resumed session if any.
-# A resumed call (`-r`) prints FAKE_FIXTURE_RESUME when set.
+# A resumed call (`-r`) prints FAKE_FIXTURE_RESUME when set; the first resumed call prints
+# FAKE_FIXTURE_RESUME_ONCE instead when set.
+# no_session_on_resume: resuming any session but sess-1 (the fixtures' own) fails.
 fixture="$FAKE_FIXTURE"
 resume=""
 prev=""
@@ -9,10 +11,14 @@ for a in "$@"; do
   [ "$prev" = "-r" ] && resume="$a" && [ -n "$FAKE_FIXTURE_RESUME" ] && fixture="$FAKE_FIXTURE_RESUME"
   prev="$a"
 done
+if [ -n "$resume" ] && [ -n "$FAKE_FIXTURE_RESUME_ONCE" ] && [ ! -e "$FAKE_ARGS_LOG.once" ]; then
+  : > "$FAKE_ARGS_LOG.once"
+  fixture="$FAKE_FIXTURE_RESUME_ONCE"
+fi
 [ -n "$FAKE_ARGS_LOG" ] && { printf '%s|%s\n' "$2" "$resume"; echo "CLAUDE_FACTORY_LANG=$FACTORY_LANG"; } >> "$FAKE_ARGS_LOG"
 case "$FAKE_CLAUDE" in
   no_session_on_resume)
-    if [ -n "$resume" ]; then
+    if [ -n "$resume" ] && [ "$resume" != "sess-1" ]; then
       echo "No conversation found with session ID: $resume" >&2
       exit 1
     fi

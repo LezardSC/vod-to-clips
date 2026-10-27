@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::claude::{self, RunConfig};
@@ -39,6 +39,10 @@ pub enum Phase {
     Validating,
     Editing,
     Rendering,
+    /// The VOD has earlier work: the user picks where to resume.
+    Choosing,
+    /// The finished clips are on screen for corrections.
+    Reviewing,
     Done,
     Failed(Failure),
 }
@@ -128,11 +132,40 @@ pub enum Event {
     },
     /// The output of `factory moments`.
     Moments(Value),
+    /// The VOD already has moments or clips: the user picks where to resume.
+    Resume {
+        moments: u32,
+        clips: u32,
+    },
+    /// The output of `factory clips`.
+    Clips(Value),
     Done {
         ok: bool,
         message: String,
         files: Vec<String>,
     },
+}
+
+/// Where a reopened VOD resumes, as passed to the skill (`--start <mode>`).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Start {
+    /// A new selection; the old clips move to `previous/`.
+    New,
+    /// Back to the moment review.
+    Moments,
+    /// Straight to the finished clips.
+    Clips,
+}
+
+impl Start {
+    fn as_str(self) -> &'static str {
+        match self {
+            Start::New => "new",
+            Start::Moments => "moments",
+            Start::Clips => "clips",
+        }
+    }
 }
 
 pub type Sink = Arc<dyn Fn(Event) + Send + Sync>;
@@ -221,6 +254,22 @@ struct Job {
     work_dir: PathBuf,
     session: Option<String>,
     moments_shown: bool,
+    /// The user's choice on a reopened VOD.
+    start: Option<Start>,
+    clips_shown: bool,
+}
+
+impl Job {
+    /// Where a new session must pick the VOD up: the step on screen, never a new selection.
+    fn round_start(&self) -> Option<Start> {
+        if self.clips_shown {
+            Some(Start::Clips)
+        } else if self.moments_shown {
+            Some(Start::Moments)
+        } else {
+            self.start.filter(|s| *s != Start::New)
+        }
+    }
 }
 
 /// How a step ends: the resting phase, and the `done` event when the job is over.
@@ -296,27 +345,46 @@ impl Pipeline {
 
     /// Sends the user's message to the conversation.
     pub fn send_message(&self, text: String) -> Result<(), String> {
-        self.send(text, None)
+        self.send(text, None, None)
     }
 
     pub fn confirm_selection(&self, ids: Vec<u32>) -> Result<(), String> {
         // Editing starts now: announcing busy in the Validating phase would keep the app on that screen.
-        self.send(selection_message(&ids), Some(Phase::Editing))
+        let message = selection_message(&ids);
+        self.send(message, Some(Phase::Editing), Some(ids))
     }
 
-    /// `phase`: the phase the turn starts in, when it is not the current one.
-    fn send(&self, text: String, phase: Option<Phase>) -> Result<(), String> {
-        let session = {
+    /// Acts on the user's choice for a VOD with earlier work (after `Event::Resume`).
+    pub fn resume_job(&self, start: Start) -> Result<(), String> {
+        {
             let st = self.inner.lock();
             if st.busy {
                 return Err(busy().into());
             }
-            st.job.as_ref().and_then(|j| j.session.clone())
+            if st.job.is_none() {
+                return Err(no_conversation().into());
+            }
+        }
+        self.spawn(move |inner| inner.resume(start))
+    }
+
+    /// `phase`: the phase the turn starts in, when it is not the current one.
+    /// `kept`: the ids of a confirmed selection.
+    fn send(&self, text: String, phase: Option<Phase>, kept: Option<Vec<u32>>) -> Result<(), String> {
+        let (session, start, retire) = {
+            let st = self.inner.lock();
+            if st.busy {
+                return Err(busy().into());
+            }
+            let job = st.job.as_ref().ok_or(no_conversation())?;
+            // On a reopened VOD, the clips of moments left out leave the review.
+            let retire = kept.filter(|_| job.start.is_some());
+            (job.session.clone(), job.round_start(), retire)
         };
-        let session = session.ok_or(tr(
-            "Aucune conversation en cours : choisis d'abord une VOD.",
-            "No conversation in progress: pick a VOD first.",
-        ))?;
+        // Without a session, a reopened VOD gets one on the first message.
+        if session.is_none() && start.is_none() {
+            return Err(no_conversation().into());
+        }
         self.spawn(move |inner| {
             match phase {
                 Some(phase) => inner.set_phase(phase),
@@ -326,7 +394,21 @@ impl Pipeline {
                     busy: true,
                 }),
             }
-            inner.converse(not_a_flag(one_line(&text)), Some(session))
+            let text = not_a_flag(one_line(&text));
+            if let Some(ids) = retire {
+                inner.retire(Some(&ids))?;
+                if inner.cancelled() {
+                    return Ok(Outcome::rest(Phase::Idle));
+                }
+            }
+            let session = match session {
+                Some(session) => session,
+                None => match inner.bootstrap(start.expect("checked above"))? {
+                    Some(session) => session,
+                    None => return Ok(Outcome::rest(Phase::Idle)),
+                },
+            };
+            inner.converse(text, Some(session))
         })
     }
 
@@ -391,6 +473,13 @@ impl Pipeline {
         });
         Ok(())
     }
+}
+
+fn no_conversation() -> &'static str {
+    tr(
+        "Aucune conversation en cours : choisis d'abord une VOD.",
+        "No conversation in progress: pick a VOD first.",
+    )
 }
 
 fn busy() -> &'static str {
@@ -464,31 +553,143 @@ impl Inner {
                 &out.stdout,
             )
         })?;
-        let session = load_session(&work_dir);
         self.lock().job = Some(Job {
             vod: vod.clone(),
             twitch: twitch.clone(),
-            work_dir,
-            session: session.clone(),
+            work_dir: work_dir.clone(),
+            session: load_session(&work_dir),
             moments_shown: false,
+            start: None,
+            clips_shown: false,
         });
-        if session.is_some() {
-            match self.show_moments()? {
-                Shown::Outcome(outcome) => return Ok(outcome),
-                _ if self.cancelled() => return Ok(Outcome::rest(Phase::Idle)),
-                Shown::Unavailable(_) => {}
-            }
-            // Stored session, but no moments yet: start over.
-            self.lock().job.as_mut().expect("job").session = None;
+        let out = self.factory(&["clips".to_owned(), vod.clone()])?;
+        if self.cancelled() {
+            return Ok(Outcome::rest(Phase::Idle));
         }
+        let earlier = out
+            .ok
+            .then(|| serde_json::from_str::<Value>(&out.stdout).ok())
+            .flatten()
+            .ok_or_else(|| {
+                Failure::factory(
+                    tr(
+                        "Impossible de lire le travail déjà fait sur cette VOD.",
+                        "Cannot read the work already done on this VOD.",
+                    ),
+                    if out.ok { &out.stdout } else { &out.stderr },
+                )
+            })?;
+        let moments = earlier["moments"].as_u64().unwrap_or(0) as u32;
+        let clips = earlier["clips"].as_array().map_or(0, |c| c.len()) as u32;
+        if moments > 0 || clips > 0 {
+            // The user picks where to resume; the stored session is used on the first message.
+            self.emit(Event::Resume { moments, clips });
+            return Ok(Outcome::rest(Phase::Choosing));
+        }
+        // Nothing to resume: a stored session would only remember an unfinished selection.
+        self.lock().job.as_mut().expect("job").session = None;
         self.set_phase(Phase::Selecting);
-        self.converse(start_prompt(&vod, twitch.as_deref(), self.lang()), None)
+        self.converse(start_prompt(&vod, twitch.as_deref(), self.lang(), None), None)
+    }
+
+    /// Acts on the choice made after `Event::Resume`.
+    fn resume(&self, start: Start) -> Result<Outcome, Failure> {
+        self.lock().job.as_mut().expect("job").start = Some(start);
+        match start {
+            Start::Clips => {
+                self.emit(Event::Phase {
+                    phase: self.current_phase(),
+                    busy: true,
+                });
+                match self.show_clips()? {
+                    Shown::Outcome(outcome) => Ok(outcome),
+                    _ if self.cancelled() => Ok(Outcome::rest(Phase::Idle)),
+                    Shown::Unavailable(stderr) => Err(Failure::factory(cannot_read_clips(), stderr)),
+                }
+            }
+            Start::Moments => {
+                // As when a VOD was reopened before: the previews are made under Preparing.
+                self.set_phase(Phase::Preparing);
+                match self.show_moments()? {
+                    Shown::Outcome(outcome) => Ok(outcome),
+                    _ if self.cancelled() => Ok(Outcome::rest(Phase::Idle)),
+                    Shown::Unavailable(stderr) => Err(Failure::factory(
+                        tr(
+                            "Impossible de lire les moments proposés.",
+                            "Cannot read the proposed moments.",
+                        ),
+                        stderr,
+                    )),
+                }
+            }
+            Start::New => {
+                self.set_phase(Phase::Selecting);
+                self.retire(None)?;
+                if self.cancelled() {
+                    return Ok(Outcome::rest(Phase::Idle));
+                }
+                let job = self.forget_session();
+                {
+                    let mut st = self.lock();
+                    let job = st.job.as_mut().expect("job");
+                    job.moments_shown = false;
+                    job.clips_shown = false;
+                }
+                let prompt = start_prompt(&job.vod, job.twitch.as_deref(), self.lang(), Some(Start::New));
+                self.converse(prompt, None)
+            }
+        }
+    }
+
+    /// Moves this VOD's rendered clips to `previous/`, all of them or all but `keep`.
+    fn retire(&self, keep: Option<&[u32]>) -> Result<(), Failure> {
+        let mut args = vec!["retire".to_owned(), self.job().vod];
+        if let Some(ids) = keep {
+            let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
+            args.extend(["--except".to_owned(), ids.join(",")]);
+        }
+        let out = self.factory(&args)?;
+        if out.ok || self.cancelled() {
+            return Ok(());
+        }
+        Err(Failure::factory(
+            tr(
+                "Impossible de mettre de côté les anciens clips.",
+                "Cannot set the old clips aside.",
+            ),
+            &out.stderr,
+        ))
+    }
+
+    /// A first turn that gives a reopened VOD a session, at the step `start` says.
+    /// `None` when cancelled.
+    fn bootstrap(&self, start: Start) -> Result<Option<String>, Failure> {
+        let job = self.job();
+        let prompt = start_prompt(&job.vod, job.twitch.as_deref(), self.lang(), Some(start));
+        let turn = self.claude_turn(&prompt, None)?;
+        if self.cancelled() {
+            return Ok(None);
+        }
+        if !turn.ok {
+            return Err(claude_failure(turn.error.unwrap_or_default()));
+        }
+        match self.job().session {
+            Some(session) => Ok(Some(session)),
+            None => Err(claude_failure(
+                tr(
+                    "Claude Code n'a pas ouvert de conversation.",
+                    "Claude Code did not open a conversation.",
+                )
+                .into(),
+            )),
+        }
     }
 
     /// One user message, then as many turns as renders require.
     fn converse(&self, mut prompt: String, mut resume: Option<String>) -> Result<Outcome, Failure> {
         let mut files: Vec<String> = Vec::new();
         let mut rendered = false;
+        let mut restarted = false;
         loop {
             let turn = self.claude_turn(&prompt, resume.as_deref())?;
             if self.cancelled() {
@@ -500,9 +701,9 @@ impl Inner {
                     .error
                     .as_deref()
                     .is_some_and(|e| e.contains("No conversation found"));
-                if resume.is_some() && !turn.session && gone {
+                if resume.is_some() && !turn.session && gone && !restarted {
                     // The stored session is gone (expired, other account): start a new one.
-                    // The skill then asks whether to reuse the existing moments.
+                    restarted = true;
                     let job = self.forget_session();
                     self.emit(Event::Progress(
                         tr(
@@ -511,9 +712,20 @@ impl Inner {
                         )
                             .into(),
                     ));
-                    self.set_phase(Phase::Selecting);
-                    prompt = start_prompt(&job.vod, job.twitch.as_deref(), self.lang());
-                    resume = None;
+                    match job.round_start() {
+                        // Moments or clips on screen: the new session picks the VOD up at that
+                        // step, then gets the same message.
+                        Some(start) => match self.bootstrap(start) {
+                            Ok(Some(session)) => resume = Some(session),
+                            Ok(None) => return Ok(Outcome::rest(Phase::Idle)),
+                            Err(failure) => return self.stopped(failure, files),
+                        },
+                        None => {
+                            self.set_phase(Phase::Selecting);
+                            prompt = start_prompt(&job.vod, job.twitch.as_deref(), self.lang(), None);
+                            resume = None;
+                        }
+                    }
                     continue;
                 }
                 return self.stopped(claude_failure(turn.error.unwrap_or_default()), files);
@@ -526,13 +738,24 @@ impl Inner {
                 }
                 continue;
             }
-            if rendered {
-                let message = if self.lang() == Lang::En {
-                    format!("{} clip(s) ready.", files.len())
-                } else {
-                    format!("{} clip(s) prêt(s).", files.len())
-                };
-                return Ok(Outcome::done(message, files));
+            // After a render, or a review round that changed no video (a title), the clips
+            // are shown for review.
+            if rendered || self.job().clips_shown {
+                match self.show_clips()? {
+                    Shown::Outcome(outcome) => return Ok(outcome),
+                    _ if self.cancelled() => return Ok(Outcome::rest(Phase::Idle)),
+                    Shown::Unavailable(_) if rendered => {
+                        let message = if self.lang() == Lang::En {
+                            format!("{} clip(s) ready.", files.len())
+                        } else {
+                            format!("{} clip(s) prêt(s).", files.len())
+                        };
+                        return Ok(Outcome::done(message, files));
+                    }
+                    Shown::Unavailable(stderr) => {
+                        return Err(Failure::factory(cannot_read_clips(), stderr));
+                    }
+                }
             }
             // The selection is confirmed: a turn that ends without rendering is stuck, and
             // showing the moments again would look as if the validation had been forgotten.
@@ -644,6 +867,20 @@ impl Inner {
         } else {
             Outcome::rest(Phase::Validating)
         }))
+    }
+
+    /// Runs `factory clips` and shows its output for review. `Unavailable` (with the
+    /// command's stderr) when it fails or was cancelled.
+    fn show_clips(&self) -> Result<Shown, Failure> {
+        let out = self.factory(&["clips".to_owned(), self.job().vod])?;
+        if !out.ok || self.cancelled() {
+            return Ok(Shown::Unavailable(out.stderr));
+        }
+        let payload: Value = serde_json::from_str(&out.stdout)
+            .map_err(|e| Failure::factory(cannot_read_clips(), e.to_string()))?;
+        self.lock().job.as_mut().expect("job").clips_shown = true;
+        self.emit(Event::Clips(payload));
+        Ok(Shown::Outcome(Outcome::rest(Phase::Reviewing)))
     }
 
     fn claude_turn(&self, prompt: &str, resume: Option<&str>) -> Result<Turn, Failure> {
@@ -784,11 +1021,21 @@ impl Inner {
     }
 }
 
-fn start_prompt(vod: &str, twitch: Option<&str>, lang: Lang) -> String {
-    let lang = format!(" --lang {}", lang.code());
+fn cannot_read_clips() -> &'static str {
+    tr(
+        "Impossible de lire les clips terminés.",
+        "Cannot read the finished clips.",
+    )
+}
+
+fn start_prompt(vod: &str, twitch: Option<&str>, lang: Lang, start: Option<Start>) -> String {
+    let mut flags = format!(" --gui --lang {}", lang.code());
+    if let Some(start) = start {
+        flags.push_str(&format!(" --start {}", start.as_str()));
+    }
     match twitch {
-        Some(link) => format!("/clips \"{vod}\" {link} --gui{lang}"),
-        None => format!("/clips \"{vod}\" --gui{lang}"),
+        Some(link) => format!("/clips \"{vod}\" {link}{flags}"),
+        None => format!("/clips \"{vod}\"{flags}"),
     }
 }
 
@@ -926,6 +1173,13 @@ mod tests {
                 .collect()
         }
 
+        /// Makes the fake `factory clips` print `json`.
+        fn set_clips(&mut self, json: &str) {
+            let file = self.dir.path().join("clips.json");
+            std::fs::write(&file, json).unwrap();
+            self.cfg.env.push(("FAKE_CLIPS".into(), path_str(&file)));
+        }
+
         fn pipeline(&self) -> (Pipeline, Receiver<Event>) {
             let (tx, rx) = mpsc::channel();
             let tx = std::sync::Mutex::new(tx);
@@ -1046,7 +1300,9 @@ mod tests {
         let editing = ph.iter().position(|p| *p == Phase::Editing).unwrap();
         let rendering = ph.iter().position(|p| *p == Phase::Rendering).unwrap();
         assert!(editing < rendering, "{ph:?}");
-        assert_eq!(last_phase(&events), Phase::Done);
+        // The finished clips go to the review screen.
+        assert_eq!(last_phase(&events), Phase::Reviewing);
+        assert_eq!(done_events(&events), 0, "{events:?}");
         assert!(env.log().contains("--ids"));
         assert!(env.log().contains("1,3"));
         let calls = env.claude_calls();
@@ -1054,16 +1310,9 @@ mod tests {
         assert!(calls[1].starts_with("Render done: "), "{}", calls[1]);
         assert!(calls[1].contains("1.mp4") && calls[1].contains("3.mp4"));
         assert!(calls[1].ends_with("|sess-1"), "{}", calls[1]);
-        let files = events
-            .iter()
-            .find_map(|e| match e {
-                Event::Done {
-                    ok: true, files, ..
-                } => Some(files.clone()),
-                _ => None,
-            })
-            .expect("done event");
-        assert_eq!(files.len(), 2);
+        assert_eq!(clips_events(&events).len(), 1, "{events:?}");
+        let log = env.log();
+        assert!(log.rfind("clips").unwrap() > log.find("render").unwrap(), "{log}");
     }
 
     #[test]
@@ -1121,15 +1370,16 @@ mod tests {
 
     #[test]
     fn reopen_resumes_stored_session() {
-        let env = Env::new(&[]);
+        let mut env = Env::new(&[]);
         {
             let (p, rx) = env.pipeline();
             p.start_job(vod(), None).unwrap();
             assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
         }
-        // The app is closed and reopened on the same VOD.
-        let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        // The app is closed and reopened on the same VOD, which now has moments.
+        env.set_clips(r#"{"moments":1,"clips":[]}"#);
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::Moments).unwrap();
         let events = until_rest(&rx);
         assert_eq!(last_phase(&events), Phase::Validating);
         assert!(events.iter().any(|e| matches!(e, Event::Moments(_))));
@@ -1343,10 +1593,11 @@ mod tests {
 
     #[test]
     fn crash_on_resume_keeps_the_session() {
-        let env = Env::new(&[("FAKE_CLAUDE", "fail")]);
+        let mut env = Env::new(&[("FAKE_CLAUDE", "fail")]);
+        env.set_clips(r#"{"moments":1,"clips":[]}"#);
         std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"alive"}"#).unwrap();
-        let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::Moments).unwrap();
         until_rest(&rx);
         p.confirm_selection(vec![1]).unwrap();
         let events = until_rest(&rx);
@@ -1382,10 +1633,10 @@ mod tests {
 
     #[test]
     fn start_prompt_always_passes_the_language() {
-        assert_eq!(start_prompt("v.mp4", None, Lang::Fr), "/clips \"v.mp4\" --gui --lang fr");
-        assert_eq!(start_prompt("v.mp4", None, Lang::En), "/clips \"v.mp4\" --gui --lang en");
+        assert_eq!(start_prompt("v.mp4", None, Lang::Fr, None), "/clips \"v.mp4\" --gui --lang fr");
+        assert_eq!(start_prompt("v.mp4", None, Lang::En, None), "/clips \"v.mp4\" --gui --lang en");
         assert_eq!(
-            start_prompt("v.mp4", Some("https://www.twitch.tv/videos/1"), Lang::Fr),
+            start_prompt("v.mp4", Some("https://www.twitch.tv/videos/1"), Lang::Fr, None),
             "/clips \"v.mp4\" https://www.twitch.tv/videos/1 --gui --lang fr"
         );
     }
@@ -1405,18 +1656,21 @@ mod tests {
 
     #[test]
     fn dead_session_starts_a_fresh_one() {
-        let env = Env::new(&[("FAKE_CLAUDE", "no_session_on_resume")]);
+        let mut env = Env::new(&[("FAKE_CLAUDE", "no_session_on_resume")]);
+        env.set_clips(r#"{"moments":1,"clips":[]}"#);
         std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"dead"}"#).unwrap();
-        let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::Moments).unwrap();
         assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
         p.confirm_selection(vec![1]).unwrap();
         let events = until_rest(&rx);
+        // The new session picks the VOD up at the moments, then gets the selection again.
         assert_eq!(
             env.claude_calls(),
             [
                 "keep 1|dead".to_owned(),
-                format!("/clips \"{}\" --gui --lang fr|", vod())
+                format!("/clips \"{}\" --gui --lang fr --start moments|", vod()),
+                "keep 1|sess-1".to_owned(),
             ]
         );
         assert_eq!(last_phase(&events), Phase::Validating);
@@ -1517,5 +1771,187 @@ mod tests {
         assert!(p.send_message("salut".into()).is_err());
         p.cancel();
         until_rest(&rx);
+    }
+
+    const ONE_CLIP: &str = r#"{"moments":2,"clips":[{"id":1,"file":"C:/clips/01_a.mp4","title":"A","description":"d","duration":31.5}]}"#;
+
+    fn clips_events(events: &[Event]) -> Vec<Value> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Clips(v) => Some(v.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn done_events(events: &[Event]) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, Event::Done { .. }))
+            .count()
+    }
+
+    /// Starts the job on a VOD with earlier work and waits for the choice.
+    fn choosing(env: &Env) -> (Pipeline, Receiver<Event>) {
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        assert_eq!(last_phase(&until_rest(&rx)), Phase::Choosing);
+        (p, rx)
+    }
+
+    #[test]
+    fn reopen_with_clips_offers_the_choice() {
+        let mut env = Env::new(&[]);
+        env.set_clips(ONE_CLIP);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        assert!(
+            events.contains(&Event::Resume {
+                moments: 2,
+                clips: 1
+            }),
+            "{events:?}"
+        );
+        assert_eq!(last_phase(&events), Phase::Choosing);
+        assert!(env.claude_calls().is_empty(), "{:?}", env.claude_calls());
+    }
+
+    #[test]
+    fn fresh_vod_skips_the_choice() {
+        let mut env = Env::new(&[]);
+        env.set_clips(r#"{"moments":0,"clips":[]}"#);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        let events = until_rest(&rx);
+        assert!(!events.iter().any(|e| matches!(e, Event::Resume { .. })));
+        let calls = env.claude_calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(!calls[0].contains("--start"), "{}", calls[0]);
+    }
+
+    #[test]
+    fn resume_clips_shows_clips_without_claude() {
+        let mut env = Env::new(&[]);
+        env.set_clips(ONE_CLIP);
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::Clips).unwrap();
+        let events = until_rest(&rx);
+        let clips = clips_events(&events);
+        assert_eq!(clips.len(), 1, "{events:?}");
+        assert_eq!(clips[0]["clips"][0]["id"], 1);
+        assert_eq!(last_phase(&events), Phase::Reviewing);
+        assert!(env.claude_calls().is_empty(), "{:?}", env.claude_calls());
+    }
+
+    #[test]
+    fn resume_new_retires_then_selects() {
+        let mut env = Env::new(&[]);
+        env.set_clips(ONE_CLIP);
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::New).unwrap();
+        let events = until_rest(&rx);
+        assert!(phases(&events).contains(&Phase::Selecting), "{events:?}");
+        let log = env.log();
+        let retire = log.find("retire").expect("retire ran");
+        let start = log.find("--start new").expect("claude ran with --start new");
+        assert!(retire < start, "{log}");
+        assert_eq!(
+            env.claude_calls(),
+            [format!("/clips \"{}\" --gui --lang fr --start new|", vod())]
+        );
+    }
+
+    #[test]
+    fn review_round_without_session_bootstraps_clips() {
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let mut env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
+        env.set_clips(ONE_CLIP);
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::Clips).unwrap();
+        until_rest(&rx);
+        p.send_message("Clip changes: [1] start 3 s earlier.".into())
+            .unwrap();
+        let events = until_rest(&rx);
+        let calls = env.claude_calls();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[0].ends_with("--start clips|"), "{}", calls[0]);
+        assert_eq!(calls[1], "Clip changes: [1] start 3 s earlier.|sess-1");
+        assert_eq!(last_phase(&events), Phase::Reviewing);
+    }
+
+    #[test]
+    fn render_after_review_round_shows_clips_again() {
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let turn3 = path_str(&fixtures().join("stream_turn3.jsonl"));
+        let mut env = Env::new(&[
+            ("FAKE_FIXTURE_RESUME_ONCE", turn3.as_str()),
+            ("FAKE_FIXTURE_RESUME", turn1.as_str()),
+        ]);
+        env.set_clips(ONE_CLIP);
+        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"sess-1"}"#).unwrap();
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::Clips).unwrap();
+        until_rest(&rx);
+        p.send_message("Clip changes: [1] start 3 s earlier.".into())
+            .unwrap();
+        let events = until_rest(&rx);
+        let log = env.log();
+        let render = log.find("render").expect("render ran");
+        let clips = log.rfind("clips").unwrap();
+        assert!(render < clips, "{log}");
+        let calls = env.claude_calls();
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls[1].starts_with("Render done: "), "{calls:?}");
+        assert_eq!(clips_events(&events).len(), 1, "{events:?}");
+        assert_eq!(done_events(&events), 0, "{events:?}");
+        assert_eq!(last_phase(&events), Phase::Reviewing);
+    }
+
+    #[test]
+    fn turn_without_render_in_review_shows_clips() {
+        // A title-only change: Claude edits the recipe and stops without RENDER.
+        let stopped = path_str(&fixtures().join("stream_edit_stopped.jsonl"));
+        let mut env = Env::new(&[("FAKE_FIXTURE_RESUME", stopped.as_str())]);
+        env.set_clips(ONE_CLIP);
+        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"sess-1"}"#).unwrap();
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::Clips).unwrap();
+        until_rest(&rx);
+        p.send_message("Clip changes: [1] shorter title.".into())
+            .unwrap();
+        let events = until_rest(&rx);
+        assert_eq!(clips_events(&events).len(), 1, "{events:?}");
+        assert_eq!(last_phase(&events), Phase::Reviewing);
+    }
+
+    #[test]
+    fn keep_after_resume_retires_dropped_clips() {
+        let mut env = Env::new(&[]);
+        env.set_clips(ONE_CLIP);
+        let (p, rx) = choosing(&env);
+        p.resume_job(Start::Moments).unwrap();
+        assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
+        p.confirm_selection(vec![2]).unwrap();
+        until_rest(&rx);
+        let log = env.log();
+        let retire = log.find("retire").expect("retire ran");
+        let except = log[retire..].find("--except").expect("--except") + retire;
+        let keep = log.find("keep 2|").expect("keep sent");
+        assert!(retire < except && except < keep, "{log}");
+        assert!(log[except..keep].contains('2'), "{log}");
+    }
+
+    #[test]
+    fn start_prompt_appends_the_start_mode() {
+        assert_eq!(
+            start_prompt("v.mp4", None, Lang::En, Some(Start::Clips)),
+            "/clips \"v.mp4\" --gui --lang en --start clips"
+        );
+        assert_eq!(
+            start_prompt("v.mp4", None, Lang::En, Some(Start::New)),
+            "/clips \"v.mp4\" --gui --lang en --start new"
+        );
     }
 }
