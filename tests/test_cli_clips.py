@@ -1,0 +1,77 @@
+import json
+
+import pytest
+
+from conftest import moment_dict, recipe_dict
+from factory import config
+from factory.cli import main
+from factory.output import load_rendered, publish
+from factory.paths import WorkDir
+from factory.schemas import Recipe
+
+
+@pytest.fixture
+def wd(mono_track_vod, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CLIPS_ROOT", tmp_path / "clips")
+    return WorkDir(mono_track_vod, root=tmp_path / "work")
+
+
+def _pub(wd, tmp_path, i, title, data=b"x", end=9.0):
+    r = Recipe.model_validate(recipe_dict(moment_id=i, spans=[{"start": 1.0, "end": end}], post_title=title,
+                                          post_description=f"Desc {title}"))
+    wd.recipe(i).parent.mkdir(parents=True, exist_ok=True)
+    wd.recipe(i).write_text(r.model_dump_json(), encoding="utf-8")
+    video, png = tmp_path / "clip.mp4", tmp_path / "sz.png"
+    video.write_bytes(data)
+    png.write_bytes(b"png")
+    return publish(wd, i, video, png, r)
+
+
+def _run(wd, tmp_path, *args):
+    return main([*args[:1], str(wd.vod), *args[1:]], work_root=tmp_path / "work")
+
+
+def test_clips_lists_rendered_with_titles(wd, tmp_path, capsys):
+    _pub(wd, tmp_path, 2, "Deux", end=6.0)
+    _pub(wd, tmp_path, 1, "Un", end=9.0)
+    assert _run(wd, tmp_path, "clips") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["moments"] == 0
+    assert [c["id"] for c in out["clips"]] == [1, 2]
+    assert [c["duration"] for c in out["clips"]] == [8.0, 5.0]
+    assert out["clips"][0]["title"] == "Un" and out["clips"][0]["description"] == "Desc Un"
+    assert out["clips"][0]["file"].endswith("01_un.mp4")
+
+
+def test_clips_without_moments_is_empty(wd, tmp_path, capsys):
+    assert _run(wd, tmp_path, "clips") == 0
+    assert json.loads(capsys.readouterr().out) == {"moments": 0, "clips": []}
+
+
+def test_retire_except_keeps_listed(wd, tmp_path, capsys):
+    for i in (1, 2, 3):
+        _pub(wd, tmp_path, i, f"c{i}")
+    assert _run(wd, tmp_path, "retire", "--except", "2") == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [l.split(":")[0] for l in lines] == ["retired 1", "retired 3"]
+    assert list(load_rendered(wd).clips) == [2]
+    assert sorted(p.name for p in wd.output_dir.glob("*.mp4")) == ["02_c2.mp4"]
+
+
+def test_retitle_renames_and_versions(wd, tmp_path, capsys):
+    _pub(wd, tmp_path, 1, "A", data=b"old")
+    r = Recipe.model_validate(recipe_dict(moment_id=1, spans=[{"start": 1.0, "end": 9.0}], post_title="B",
+                                          post_description="New"))
+    wd.recipe(1).write_text(r.model_dump_json(), encoding="utf-8")
+    assert _run(wd, tmp_path, "retitle", "1") == 0
+    assert capsys.readouterr().out.strip() == f"clip 1: {wd.output_dir / '01_b.mp4'}"
+    assert (wd.output_dir / "01_b.mp4").read_bytes() == b"old"
+    assert (wd.output_dir / "previous" / "01_a.v1.mp4").read_bytes() == b"old"
+    assert (wd.output_dir / "previous" / "01_a.v1.txt").read_text(encoding="utf-8").startswith("A\n")
+    assert (wd.output_dir / "01_b.txt").read_text(encoding="utf-8").startswith("B\n")
+    assert (wd.output_dir / "01_b_safezone.png").exists() and not (wd.output_dir / "01_a.mp4").exists()
+    assert load_rendered(wd).clips[1].recipe["post_title"] == "B"
+
+
+def test_retitle_unknown_id_exits_2(wd, tmp_path):
+    assert _run(wd, tmp_path, "retitle", "7") == 2
