@@ -57,7 +57,8 @@ export type ReviewView = { say(text: string): void; setBusy(busy: boolean): void
 export function showReview(
   root: HTMLElement,
   clips: Clip[],
-  actions: { send(text: string): void; finish(): void; cancel(): void },
+  /** `send` rejects when the message did not reach Claude: the requests are put back. */
+  actions: { send(text: string): Promise<unknown>; finish(): void; cancel(): void },
 ): ReviewView {
   root.innerHTML = `<h2>${t("resumeClips")}</h2>
     <div class="notice" hidden><p></p><details hidden><summary>${t("details")}</summary><div class="reply"></div></details></div>
@@ -80,6 +81,7 @@ export function showReview(
   const pending = root.querySelector<HTMLElement>(".pending")!;
   let busy = false;
   let round = false;
+  let shown = clips;
 
   const sync = () => {
     send.disabled = busy || (changeRequests(list).length === 0 && note.value.trim() === "");
@@ -90,8 +92,9 @@ export function showReview(
     finish.disabled = busy;
     cancel.hidden = !busy;
   };
-  const draw = (shown: Clip[]) => {
-    list.replaceChildren(...(shown.length ? shown.map((c) => card(c, sync)) : [el("p", "empty", t("noClips"))]));
+  const draw = (next: Clip[]) => {
+    shown = next;
+    list.replaceChildren(...(next.length ? next.map((c) => card(c, sync)) : [el("p", "empty", t("noClips"))]));
     lock();
     sync();
   };
@@ -104,6 +107,8 @@ export function showReview(
   const submit = () => {
     if (send.disabled) return;
     const message = clipChangeMessage(changeRequests(list), note.value.trim());
+    const written = new Map([...list.querySelectorAll("textarea")].map((box) => [box.dataset.id, box.value]));
+    const noted = note.value;
     releaseVideos(root);
     for (const box of list.querySelectorAll("textarea")) box.value = "";
     note.value = "";
@@ -113,7 +118,15 @@ export function showReview(
     reply.replaceChildren();
     details.hidden = true;
     details.open = false;
-    actions.send(message);
+    actions.send(message).catch(() => {
+      // Nothing was sent: show the clips again with what the streamer wrote.
+      round = false;
+      pending.hidden = true;
+      draw(shown);
+      for (const box of list.querySelectorAll("textarea")) box.value = written.get(box.dataset.id) ?? "";
+      note.value = noted;
+      sync();
+    });
   };
   send.onclick = submit;
   form.onsubmit = (e) => {
@@ -125,7 +138,8 @@ export function showReview(
     setClips: draw,
     say(text) {
       if (!round) return;
-      reply.replaceChildren(el("p", "claude", text));
+      // A round that renders has two turns (the changes, then "updated"): keep both; the next round clears them.
+      reply.append(el("p", "claude", text));
       details.hidden = false;
     },
     setBusy(next) {
