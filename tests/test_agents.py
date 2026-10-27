@@ -54,3 +54,15 @@ def test_only_factory_commands_and_no_transcript_filter(path):
     text = path.read_text(encoding="utf-8")
     assert "no `cd`" in text and "factory words" in text
     assert "uv run python -c" not in text
+
+
+def test_clip_editor_has_a_revision_mode():
+    # A correction to a finished clip must start from its recipe and change only what was asked.
+    text = (AGENTS / "clip-editor.md").read_text(encoding="utf-8")
+    assert "## Revision" in text and "factory diff" in text
+
+
+def test_subtitle_checker_has_a_range_mode():
+    # After a span change only the added seconds are proofread; earlier fixes and censoring stay.
+    text = (AGENTS / "subtitle-checker.md").read_text(encoding="utf-8")
+    assert "## Range mode" in text and "keep every existing entry" in text
