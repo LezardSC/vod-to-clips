@@ -1,11 +1,11 @@
 // Demo mode only: stands in for the Rust side, replaying a snapshot of one run (dev/demo/) under a scenario.
-import type { ClaudeStatus, Done, Failure, Phase, realApi, realOn } from "../api";
+import type { Clip, ClaudeStatus, Done, Failure, Phase, realApi, realOn } from "../api";
 import { t } from "../i18n";
 import type { Moment } from "../screens/validate";
 
 export type Scenario =
   | "setup" | "setup-error" | "claude-missing" | "login"
-  | "vod" | "progress" | "validate" | "done" | "done-error"
+  | "vod" | "progress" | "validate" | "resume" | "review" | "done" | "done-error"
   | "failed-login" | "failed-quota" | "failed-claude" | "failed-factory";
 
 /** Dev bar labels, in bar order. */
@@ -17,6 +17,8 @@ export const SCENARIOS: Record<Scenario, string> = {
   vod: "VOD",
   progress: "Progress",
   validate: "Validation",
+  resume: "Resume",
+  review: "Clip review",
   done: "Done",
   "done-error": "Done (failed)",
   "failed-login": "Failed: login",
@@ -52,7 +54,7 @@ const NO_SNAPSHOT = "No demo snapshot: run `uv run python -m factory demo-snapsh
 const READY: ClaudeStatus = { kind: "Ready", auth_method: "claude.ai", subscription: "pro" };
 /** Scenarios that play a job on their own once the app reaches the VOD screen. */
 const AUTOPLAY: Scenario[] = [
-  "progress", "validate", "done", "done-error", "failed-login", "failed-quota", "failed-claude", "failed-factory",
+  "progress", "validate", "resume", "review", "done", "done-error", "failed-login", "failed-quota", "failed-claude", "failed-factory",
 ];
 
 export function joinPath(root: string, rel: string): string {
@@ -118,6 +120,9 @@ export function createDemo(opts: {
       const data: Failure = { reason: "Factory", message: NO_SNAPSHOT, detail: null };
       return play([["phase", { phase: { kind: "Failed", data }, busy: false }]], run);
     }
+    if (scenario === "resume") {
+      return play([["resume", { moments: d.moments.length, clips: d.clips.length }], busy("Choosing", false)], run);
+    }
     await play([
       ["progress", "Transcribing the audio…"],
       busy("Selecting"),
@@ -130,6 +135,50 @@ export function createDemo(opts: {
       ? [busy("Validating", false)]
       : [["done", { ok: true, message: t("noMoments"), files: [] }], busy("Done", false)];
     await play([["step", "Layouts"], momentsEvent(d), ...end], run);
+  }
+
+  /** Clip objects for the review screen, built from the demo's rendered files. */
+  function clipsEvent(d: DemoData | null, ids: number[]): Emit {
+    const files = d?.clips.length ? d.clips : ids.map((i) => `clip ${i}`);
+    const clips: Clip[] = files.map((f, i) => {
+      const name = f.split(/[\\/]/).pop() ?? f;
+      const m = /^(\d+)_(.*?)(\.\w+)?$/.exec(name);
+      const id = m ? Number(m[1]) : i + 1;
+      const moment = d?.moments.find((x) => x.id === id);
+      return {
+        id,
+        file: d?.clips.length ? joinPath(root, f) : f,
+        title: moment?.hook ?? (m ? m[2].replace(/[_-]+/g, " ") : name),
+        description: moment?.summary ?? "",
+        duration: moment ? Math.max(1, Math.round(moment.end - moment.start)) : 30,
+      };
+    });
+    return ["clips", { moments: d?.moments.length ?? 0, clips }];
+  }
+
+  async function reviewRound(): Promise<void> {
+    const run = generation;
+    await play([
+      busy("Editing"),
+      ["say", "Editing the clips."],
+      busy("Rendering"),
+      ["say", "Clip 1 now starts 3 s earlier."],
+      clipsEvent(data, []),
+      busy("Reviewing", false),
+    ], run);
+  }
+
+  async function resume(start: "new" | "moments" | "clips"): Promise<void> {
+    const run = generation;
+    const d = await loaded();
+    if (!d) return;
+    if (start === "clips") {
+      return play([clipsEvent(d, []), busy("Reviewing", false)], run);
+    }
+    if (start === "moments") {
+      return play([busy("Preparing"), momentsEvent(d), busy("Validating", false)], run);
+    }
+    await play([busy("Selecting"), ["step", "Select"], ["step", "Layouts"], momentsEvent(d), busy("Validating", false)], run);
   }
 
   async function confirm(ids: number[]): Promise<void> {
@@ -151,13 +200,16 @@ export function createDemo(opts: {
             message: `${ids.length} clip(s) ready`,
             files: clips.length ? clips.map((c) => joinPath(root, c)) : ids.map((i) => `clip ${i}`),
           };
+    if (scenario === "review" && done.ok) {
+      return play([clipsEvent(data, ids), busy("Reviewing", false)], run);
+    }
     await play([["done", done]], run);
   }
 
   async function autoplay(): Promise<void> {
     await job();
     const first = data?.moments[0];
-    if ((scenario === "done" || scenario === "done-error") && phase.kind === "Validating" && first) {
+    if ((scenario === "done" || scenario === "done-error" || scenario === "review") && phase.kind === "Validating" && first) {
       await confirm([first.id]);
     }
   }
@@ -194,7 +246,8 @@ export function createDemo(opts: {
       await play([["setup_progress", { step: "SyncPython", fraction: 1 }]]);
     },
     startJob: () => job(),
-    sendMessage: async () => {
+    sendMessage: async (text) => {
+      if (phase.kind === "Reviewing" && text.startsWith("Clip changes:")) return reviewRound();
       const reply: Emit = ["say", "OK, I adjusted the moments."];
       if (phase.kind === "Validating" && data) {
         return play([busy("Validating"), reply, momentsEvent(data), busy("Validating", false)]);
@@ -202,7 +255,7 @@ export function createDemo(opts: {
       await play([reply, busy(phase.kind, false)]);
     },
     confirmSelection: (ids) => confirm(ids),
-    resumeJob: async () => {}, // the resume scenarios come with the demo scenarios
+    resumeJob: (start) => resume(start),
     cancelJob: async () => {
       generation += 1;
       emit("phase", { phase: { kind: "Idle" }, busy: false });

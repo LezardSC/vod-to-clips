@@ -13,7 +13,7 @@ const DATA: DemoData = {
   clips: [],
 };
 
-const EVENTS = ["phase", "step", "say", "progress", "quota", "moments", "done", "setup_progress"];
+const EVENTS = ["phase", "step", "say", "progress", "quota", "moments", "done", "setup_progress", "resume", "clips"];
 
 async function start(scenario: Scenario, data: DemoData | null = DATA) {
   const events: [string, any][] = [];
@@ -160,6 +160,66 @@ describe("demo backend", () => {
   it("done_error_ends_with_a_failed_done", async () => {
     const { events } = await boot("done-error");
     expect(last(events, "done").ok).toBe(false);
+  });
+
+  it("resume_scenario_rests_on_choosing", async () => {
+    const { events } = await boot("resume", { ...DATA, clips: ["out/01_a.mp4"] });
+    expect(kinds(events)).toEqual(["Preparing", "Choosing"]);
+    expect(tail(phases(events)).busy).toBe(false);
+    expect(last(events, "resume")).toEqual({ moments: 1, clips: 1 });
+  });
+
+  it("resume_clips_goes_to_review", async () => {
+    const { demo, events } = await boot("resume", { ...DATA, clips: ["out/01_a.mp4"] });
+    events.length = 0;
+    const resumed = demo.api.resumeJob("clips");
+    await vi.runAllTimersAsync();
+    await resumed;
+    expect(last(events, "clips")).toMatchObject({
+      moments: 1,
+      clips: [{ id: 1, file: "C:\\demo\\out\\01_a.mp4" }],
+    });
+    expect(tail(phases(events))).toEqual({ phase: { kind: "Reviewing" }, busy: false });
+  });
+
+  it("resume_moments_and_new_follow_the_real_flow", async () => {
+    const { demo, events } = await boot("resume", { ...DATA, clips: ["out/01_a.mp4"] });
+    events.length = 0;
+    const m = demo.api.resumeJob("moments");
+    await vi.runAllTimersAsync();
+    await m;
+    expect(kinds(events)).toEqual(["Preparing", "Validating"]);
+    expect(last(events, "moments").moments).toHaveLength(1);
+    events.length = 0;
+    const n = demo.api.resumeJob("new");
+    await vi.runAllTimersAsync();
+    await n;
+    expect(kinds(events)).toEqual(["Selecting", "Validating"]);
+  });
+
+  it("review_scenario_rests_on_reviewing_after_confirm", async () => {
+    const { demo, events } = await boot("review", { ...DATA, clips: ["out/01_a.mp4"] });
+    expect(tail(phases(events))).toEqual({ phase: { kind: "Reviewing" }, busy: false });
+    expect(last(events, "clips").clips).toHaveLength(1);
+    expect(events.map(([n]) => n)).not.toContain("done");
+    void demo;
+  });
+
+  it("review_round_returns_to_reviewing", async () => {
+    const { demo, events } = await boot("review", { ...DATA, clips: ["out/01_a.mp4"] });
+    events.length = 0;
+    const sent = demo.api.sendMessage("Clip changes: [1] start 3 s earlier.");
+    await vi.runAllTimersAsync();
+    await sent;
+    expect(kinds(events)).toEqual(["Editing", "Rendering", "Reviewing"]);
+    expect(last(events, "say")).toBe("Clip 1 now starts 3 s earlier.");
+    expect(last(events, "clips").clips).toHaveLength(1);
+    expect(tail(phases(events)).busy).toBe(false);
+  });
+
+  it("done_scenario_still_ends_on_done", async () => {
+    const { events } = await boot("done", { ...DATA, clips: ["out/01_a.mp4"] });
+    expect(events.map(([n]) => n)).not.toContain("clips");
   });
 
   it("cancel_goes_idle", async () => {
