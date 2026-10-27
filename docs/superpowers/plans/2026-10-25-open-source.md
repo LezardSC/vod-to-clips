@@ -77,7 +77,7 @@ def test_chat_without_streamer_block_loads(tmp_path):
     msgs = load_chat(p, offset=0.0)
     assert msgs and not any(m.is_streamer for m in msgs)
 ```
-Delete `test_streamer_flag_and_emote_fragments`'s `lezardsc` assertion (keep its emote/color assertions). In `test_parse_vod_id` use the id `1234567890` and `https://www.twitch.tv/somestreamer`.
+Delete `test_streamer_flag_and_emote_fragments`'s owner-login assertion (keep its emote/color assertions). In `test_parse_vod_id` use the id `1234567890` and `https://www.twitch.tv/somestreamer`.
 
 - [ ] **Step 2:** Run `uv run pytest -q tests/test_chat.py` → the two new tests FAIL.
 - [ ] **Step 3: Write the made-up `tests/fixtures/chat_sample.json`.** Same TwitchDownloader shape (`streamer`, `video`, `comments`, `embeddedData`). `streamer`: `{"name": "DemoStreamer", "login": "demostreamer", "id": 1}`; `video.id` `"1234567890"`, invented title, `length` ≥ 300. ~40 comments with invented names (e.g. `pixelfan42`, `chatonmignon`), invented French/English messages, keeping what the tests use: at least one `wizebot` bot message, ≥ 3 `demostreamer` messages, a message with first-party emote fragment `emoticon_id "555555585"` and a `user_color` `#…`, a `vip/1` badge, laughs (`mdr`, `lol`, `ptdr`, `KEKW`), a burst of ≥ 6 messages within 10 s, messages before and after t = 60 s. `embeddedData`: copy the **image entries only** (first-party emotes incl. `555555585`, third-party emote, `twitchBadges` incl. `vip`) from the old file — they are Twitch/BTTV assets, not viewer data; drop any field naming a user. No field from the old `comments` may survive (ids: fresh UUIDs; no `bio`/`logo`/`_id` copied).
@@ -163,7 +163,7 @@ AGENTS = Path(__file__).parents[1] / ".claude" / "agents"
 
 def test_no_channel_name_in_prompts():
     for p in [*AGENTS.glob("*.md"), SKILL_PATH]:
-        assert "lezardsc" not in p.read_text(encoding="utf-8").lower(), p
+        assert owner not in p.read_text(encoding="utf-8").lower(), p  # owner: the LICENSE holder
 
 @pytest.mark.parametrize("name", ["clip-selector", "clip-editor", "subtitle-checker"])
 def test_viewer_text_follows_the_clip_language(name):

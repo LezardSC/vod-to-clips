@@ -1,14 +1,18 @@
+import re
 from pathlib import Path
 
 import pytest
 
-AGENTS = Path(__file__).parents[1] / ".claude" / "agents"
-SKILL_PATH = Path(__file__).parents[1] / ".claude" / "skills" / "clips" / "SKILL.md"
+ROOT = Path(__file__).parents[1]
+AGENTS = ROOT / ".claude" / "agents"
+SKILL_PATH = ROOT / ".claude" / "skills" / "clips" / "SKILL.md"
 
 
 def test_no_channel_name_in_prompts():
+    # The prompts must work for any streamer: the owner's channel (the LICENSE holder) never appears in them.
+    owner = re.search(r"Copyright \(c\) \d+ (\S+)", (ROOT / "LICENSE").read_text(encoding="utf-8")).group(1).lower()
     for p in [*AGENTS.glob("*.md"), SKILL_PATH]:
-        assert "lezardsc" not in p.read_text(encoding="utf-8").lower(), p
+        assert owner not in p.read_text(encoding="utf-8").lower(), p
 
 
 @pytest.mark.parametrize("name", ["clip-selector", "clip-editor", "subtitle-checker"])
