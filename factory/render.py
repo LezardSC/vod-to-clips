@@ -1,8 +1,6 @@
 """Vertical render with ffmpeg: layout, cuts, zooms, hook, chat pop-ups, subtitles."""
 
 import json
-import re
-import unicodedata
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -13,6 +11,7 @@ from .chat import load_messages
 from .checks import recipe_problems
 from .extract import MARGIN, extract
 from .media import FfmpegError, ffmpeg
+from .output import publish
 from .geometry import Composition, compose, content_zoom_crop, out_time, zoom_crop
 from .paths import WorkDir
 from .placement import hook_x, place_fit
@@ -38,12 +37,6 @@ def subtitles_filter(last: str, ass_name: str) -> str:
     """The subtitles filter line. fontsdir is single-quoted so the backslash from filter_path survives the
     filtergraph layer and escapes the ':' for the filter's own option parser."""
     return f"[{last}]subtitles=filename={ass_name}:fontsdir='{filter_path(config.FONTS_DIR)}',format=yuv420p[vout]"
-
-
-def slug(text: str, max_len: int = 40) -> str:
-    s = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
-    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
-    return s[:max_len].rstrip("-") or "clip"
 
 
 def _zoom_expr(zooms: list[tuple[float, float]]) -> str:
@@ -275,9 +268,9 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
     # The ASS path is relative (ffmpeg runs in tmp): the VOD name can hold ' , [ ] that break a filtergraph.
     graph.append(subtitles_filter(last, ass.name))
 
-    out_dir = wd.output_dir
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"{moment_id:02d}_{slug(recipe.post_title)}.mp4"
+    # The clip is rendered inside the work dir and only published (replacing the current one) once it is complete.
+    out = tmp / "clip.mp4"
+    out.unlink(missing_ok=True)
     # Debug aid: the exact filtergraph passed to ffmpeg, one filter per line (render/<id>/graph.txt).
     (tmp / "graph.txt").write_text(";\n".join(graph))
     cmd = [*inputs, "-filter_complex", ";".join(graph),
@@ -288,9 +281,8 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
     except FfmpegError as e:
         raise RenderError(tr(f"ffmpeg a échoué pour le clip {moment_id} : {e.stderr}",
                                   f"ffmpeg failed for clip {moment_id}: {e.stderr}")) from e
-    out.with_suffix(".txt").write_text(f"{recipe.post_title}\n\n{recipe.post_description}\n", encoding="utf-8")
-    _safezone(out, recipe.total() / 2, out_dir / f"{out.stem}_safezone.png")
-    return out
+    safezone = _safezone(out, recipe.total() / 2, tmp / "safezone.png")
+    return publish(wd, moment_id, out, safezone, recipe)
 
 
 def still(vod: Path, layout: Layout, t: float, out: Path) -> Path:
