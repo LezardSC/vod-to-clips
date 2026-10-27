@@ -71,6 +71,9 @@ def test_versions_never_collide_across_vods_same_date(wd, other_wd, tmp_path):
     prev = wd.output_dir / "previous"
     assert (prev / "01_le-titre-test.v1.mp4").exists()
     assert (prev / "01_le-titre-test.v2.mp4").exists()
+    # wd: x then y; other_wd: x then y. Each overwritten clip survives in previous/ (x, y, x) and the last y is current.
+    assert sorted(p.read_bytes() for p in prev.glob("*.mp4")) == [b"x", b"x", b"y"]
+    assert (wd.output_dir / "01_le-titre-test.mp4").read_bytes() == b"y"
 
 
 def test_record_ignores_missing_files(wd, tmp_path):
