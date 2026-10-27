@@ -69,10 +69,10 @@ HOOK_MAX_W = SAFE_RIGHT_X - SAFE_LEFT_X
 CENSOR_PATTERNS = {
     "fr": [
         r"viol(s|er|é|ée|és|ées|ait|aient|eur|eurs|euse|euses)?",
-        r"suicid\w*", r"p[ée]do\w*", r"nazi\w*", r"porno?\w*", r"terroris\w*", r"cocaïne",
+        r"suicid\w*", r"p[ée]do(phile|philes|philie|s)?", r"nazi\w*", r"porno?\w*", r"terroris\w*", r"cocaïne",
     ],
     "en": [
-        r"rap(e|ed|es|ing|ist|ists)", r"suicid\w*", r"pa?edo\w*", r"nazi\w*", r"porno?\w*", r"terroris\w*",
+        r"rap(e|ed|es|ing|ist|ists)", r"suicid\w*", r"pa?edo(phile|philes|philia|philiac|s)?", r"nazi\w*", r"porno?\w*", r"terroris\w*",
         r"cocaine",
     ],
 }
