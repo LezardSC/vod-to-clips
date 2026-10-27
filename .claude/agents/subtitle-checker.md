@@ -67,3 +67,7 @@ uv run python -m factory check subs "<vod path>" <id>
 ```
 
 Finish with one line per clip listing every fix (`old → new`) and every censored word, plus anything you left as is but were unsure about, so the streamer can check.
+
+## Range mode
+
+When the input has one or more `only <start>-<end>` lines (VOD seconds), the clip is already rendered and its spans just grew: proofread and censor (rules 1 and 2) only the words of `factory subs` whose start falls inside one of those ranges; read the words around them for context only, and keep every existing entry of `<WD>/subs/<id>.json` (its fixes, censored words and drops for the rest of the clip were already checked) and add your new entries to it; never rewrite the file from scratch. Validate with `check subs` as above, and report only the fixes and censored words of the range.

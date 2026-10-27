@@ -36,3 +36,22 @@ def test_change_times_are_read_against_the_watched_preview():
     # Moving a start first, then applying "cut at 0:32" from the new start, cut endings nobody asked about.
     assert "the preview the streamer watched" in SKILL
     assert "Never shorten, lengthen or move a boundary the streamer did not ask about" in SKILL
+
+
+def test_clip_review_converts_times_with_cliptime():
+    # Streamers give times in the rendered clip, which has cuts: they must be converted before any change.
+    assert "Clip changes:" in SKILL and "factory cliptime" in SKILL
+
+
+def test_clip_review_reply_comes_from_the_diff():
+    # The reply lists every change the diff shows, so an unasked change cannot hide.
+    assert "factory diff" in SKILL and "factory prune-subs" in SKILL
+
+
+def test_start_modes_are_documented():
+    for mode in ("--start new", "--start moments", "--start clips"):
+        assert mode in SKILL, mode
+
+
+def test_title_only_change_does_not_render():
+    assert "factory retitle" in SKILL

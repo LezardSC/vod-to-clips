@@ -1,17 +1,17 @@
 ---
 name: clips
 description: Turn a Twitch VOD into vertical TikTok/Reels clips — prepares the VOD, proposes moments for validation, then edits the validated ones.
-argument-hint: <VOD path> [Twitch link] [offset s] [--gui] [--lang en|fr]
+argument-hint: <VOD path> [Twitch link] [offset s] [--gui] [--lang en|fr] [--start new|moments|clips]
 model: sonnet
 ---
 
 # /clips — VOD to Clips
 
-Arguments: `$ARGUMENTS` = `<VOD path> [Twitch VOD link] [offset seconds] [--gui] [--lang en|fr]`. The path may be Windows-style (`d:/vods/...`). Talk to the user **in English**, or **in French when `--lang fr` is given** (the app's language setting; `en` is the default); below, "the user's language" means that one. The user may write in either language. In the terminal (not in `--gui` mode, where the app already sets it and only plain `uv run python -m factory ...` commands are allowed) with `--lang fr`, run every `factory` command with `FACTORY_LANG=fr` in its environment (`FACTORY_LANG=fr uv run python -m factory ...`) so its messages are French too. `--lang` is also the language the streamer streams in: a VOD prepared for the first time is transcribed in it. The clips themselves (hook, post title and description, summaries, subtitles) are written in the **clip language**, the language recorded when the VOD was first prepared, which can differ from the user's language: the agents write in it, so never translate them. In the terminal, a French streamer must give `--lang fr` for a new VOD, or it is transcribed in English. Machine-read lines (`Clip language:`, `Work dir:`, `clip <id>: <file>`, `Render done:` / `Render failed:`, `RENDER:`) are never translated. All commands run from the project root with `uv run python -m factory ...`. Spec: `docs/2026-10-21-clip-factory-design.md`.
+Arguments: `$ARGUMENTS` = `<VOD path> [Twitch VOD link] [offset seconds] [--gui] [--lang en|fr] [--start new|moments|clips]`. The path may be Windows-style (`d:/vods/...`). Talk to the user **in English**, or **in French when `--lang fr` is given** (the app's language setting; `en` is the default); below, "the user's language" means that one. The user may write in either language. In the terminal (not in `--gui` mode, where the app already sets it and only plain `uv run python -m factory ...` commands are allowed) with `--lang fr`, run every `factory` command with `FACTORY_LANG=fr` in its environment (`FACTORY_LANG=fr uv run python -m factory ...`) so its messages are French too. `--lang` is also the language the streamer streams in: a VOD prepared for the first time is transcribed in it. The clips themselves (hook, post title and description, summaries, subtitles) are written in the **clip language**, the language recorded when the VOD was first prepared, which can differ from the user's language: the agents write in it, so never translate them. In the terminal, a French streamer must give `--lang fr` for a new VOD, or it is transcribed in English. Machine-read lines (`Clip language:`, `Work dir:`, `clip <id>: <file>`, `Render done:` / `Render failed:`, `RENDER:`) are never translated. All commands run from the project root with `uv run python -m factory ...`. Spec: `docs/2026-10-21-clip-factory-design.md`.
 
 The work directory is `work/<VOD file stem>/` (suffixed with a hash if another VOD already uses that name; the `prepare` output gives its path) (call it `<WD>`).
 
-**GUI mode**: when `$ARGUMENTS` ends with `--gui`, you are driven by the desktop app, which runs the long mechanical steps itself and shows the moments on its own screen. The rules marked *GUI mode* below replace the normal ones; everything else is unchanged. Each user message arrives as a new turn of the same session. In GUI mode, write no text between tool calls: the app shows only your last message of each turn, so put everything the streamer needs in it, in plain words, with no command, file or agent names and no doubts about your own steps (a factory check that passes prints `OK`).
+**GUI mode**: when `$ARGUMENTS` contains `--gui`, you are driven by the desktop app, which runs the long mechanical steps itself and shows the moments on its own screen. The rules marked *GUI mode* below replace the normal ones; everything else is unchanged. Each user message arrives as a new turn of the same session. In GUI mode, write no text between tool calls: the app shows only your last message of each turn, so put everything the streamer needs in it, in plain words, with no command, file or agent names and no doubts about your own steps (a factory check that passes prints `OK`).
 
 **Commands** (*GUI mode*, and always in the agents' prompts): run only the `uv run python -m factory ...` commands this skill gives, each on its own and as written, from the directory you start in: no `cd`, no `&&`, `;`, `|` or redirection, no other program (`jq`, `python -c`...). The app denies anything else, and a denied command stops the whole run. Read files with Read and Glob; read the transcript over a period with `uv run python -m factory words "<vod>" <start> <end>`.
 
@@ -29,7 +29,23 @@ Tell the user it started. When it finishes, relay its summary (duration, audio t
 
 ## 2. Select moments
 
-If `<WD>/moments.json` already exists (the VOD was processed before), do not redo the selection silently: ask the user once, in the user's language, whether to reuse the existing moments (give their count; they may include earlier time adjustments) or to redo the selection (this overwrites `moments.json`, as a new `clip-selector` pass). On reuse, skip the agent, run `check moments` and go to step 3; `layouts` keeps the layouts already computed for the same windows. On redo, or when there is no `moments.json`:
+*GUI mode* with `--start` (the app asked the streamer before starting you, so never ask again):
+- `--start new`: redo the selection below without asking (the app already moved the old clips aside).
+- `--start moments`: reuse `moments.json` without asking: run `check moments`, reply in one short sentence that the moments are ready for changes, and stop (the app already shows them). The next message is a round of step 5.
+- `--start clips`: find `<WD>`, reply in one short sentence that the finished clips are ready for changes, and stop. The next message is a `Clip changes:` round of step 8.
+
+Otherwise, if `<WD>/moments.json` already exists (the VOD was processed before), do not redo the selection silently: ask the user once, in the user's language. In the terminal, first run:
+
+```bash
+uv run python -m factory clips "<vod>"
+```
+
+When its `clips` list is empty (and always in *GUI mode* without `--start`), ask whether to reuse the existing moments (give their count; they may include earlier time adjustments) or to redo the selection (this overwrites `moments.json`, as a new `clip-selector` pass). When it lists clips, ask a three-way question instead:
+- **Review the finished clips** (give their count): list them, one line each (number, title, duration), ask what to change, and handle the answer with step 8.
+- **Back to the moments**: reuse them as below. At step 6, before `extract`, move aside the clip of every moment not kept: `uv run python -m factory retire "<vod>" --except <kept ids>`.
+- **Start over**: a new selection; first move every finished clip of this VOD aside with `uv run python -m factory retire "<vod>"`.
+
+Clips moved aside are kept in the `previous` folder next to the clips. On reuse, skip the agent, run `check moments` and go to step 3; `layouts` keeps the layouts already computed for the same windows. On redo, or when there is no `moments.json`:
 
 Dispatch the `clip-selector` agent with `<WD>`, the VOD path and the clip language, and nothing else. When it returns, run `uv run python -m factory check moments "<vod>"`. If there are **zero** moments, tell the user no moment cleared the quality bar and stop.
 
@@ -83,3 +99,55 @@ If a render fails, route the error (once per id) and render again: a recipe erro
 ## 7. Report
 
 Give the output folder (the folder of the rendered files), one line per clip (file name, duration, title), the subtitle fixes and censored words reported by `subtitle-checker`, and mention that each clip has a `.txt` with the title and description to post, and a `_safezone.png` showing that nothing important sits under TikTok's buttons. Ask the user for feedback on the clips.
+
+## 8. Review finished clips
+
+Entered by a message about clips that are already rendered: in *GUI mode*, `Clip changes: [<id>] <request>; [<id>] <request>; [note] <note>.` (not `Changes:`, which is step 5); in the terminal, a correction about a rendered clip after step 7, or after choosing to review the finished clips in step 2. Each `[<id>]` request is about that finished clip only; `[note]` is a free message. Clips not named stay exactly as they are. Everything you need is in `<WD>` (`moments.json`, `recipes/<id>.json`, `subs/<id>.json`, `layouts/<id>.json`), so a fresh session can apply a round from the files alone. Read each named clip's recipe before changing anything.
+
+**1. Times.** Every time in a request is a time in the rendered clip the streamer watched (0:00 is the clip's first frame, with the cuts already removed), never a VOD time. Convert all the times of the round, for every id, before changing anything:
+
+```bash
+uv run python -m factory cliptime "<vod>" <id> <time> [<time> ...]
+```
+
+Each line gives the VOD second, the part of the clip it falls in, and whether it sits right at a cut; the last line is the clip length. One time past the clip's end makes the whole command fail: convert the others and ask the streamer about that one. A relative request ("start 3 s earlier", "end 2 s later") moves that boundary by exactly that many VOD seconds, with no rounding to a sentence and no extra context. Never move a boundary the streamer did not ask about.
+
+**2. Route each request by kind** (one clip can get several):
+- Start/end, cuts, zooms, hook, chat pop-ups: dispatch `clip-editor` in revision mode with `<WD>`, the VOD path, the clip language, the word `revision`, the ids, each request verbatim and its `cliptime` lines verbatim.
+- A wrong or uncensored subtitle word: no agent. Find the word in the output of `factory subs` for that id (the word the streamer quotes, at the converted VOD second), change only that entry of `<WD>/subs/<id>.json` (a `fixes` entry `{"at": <word start>, "text": "<right word>"}`, or its start in `censor`; create the file as `{"moment_id": <id>}` first if it is missing), keep every other entry, then run `check subs`.
+- Camera or content framing: edit `<WD>/layouts/<id>.json` as in step 5, or re-dispatch `layout-checker` with `<WD>`, the VOD path, the id and the streamer's remark.
+- Post title or description: edit only `post_title` / `post_description` in `<WD>/recipes/<id>.json`, in the clip language, then run `check recipe`. If the clip's video is not re-rendered this round, also run `retitle` (it renames the clip's files and rewrites its `.txt` without a new render; *GUI mode*: it is one of the factory commands this skill gives, so run it yourself); a re-rendered clip takes the new title by itself.
+- Something the clip does not show ("you can't see the cube"): dispatch `frame-scout` with `<WD>`, the VOD path, the period in VOD seconds and the question, then `clip-editor` in revision mode as above, adding the scout's time codes verbatim.
+
+```bash
+uv run python -m factory subs "<vod>" <id>
+uv run python -m factory check subs "<vod>" <id>
+uv run python -m factory check recipe "<vod>" <id>
+uv run python -m factory retitle "<vod>" <id>
+```
+
+**3. Moment bounds.** When the streamer changed a clip's start or end, also write the new first-span start or last-span end to that moment's `start` / `end` in `<WD>/moments.json`, extend or trim its `speakers` to match (as in step 5), then run `check moments`, so going back to the moments later keeps the change.
+
+**4. Subtitles after a span change.** Whenever a recipe's spans changed, first remove the subtitle edits that point at words the clip no longer shows:
+
+```bash
+uv run python -m factory prune-subs "<vod>" <id>
+```
+
+Then, if the clip gained seconds (an earlier start, a later end, a shorter cut: what the new spans cover and the old ones did not), dispatch `subtitle-checker` in range mode with `<WD>`, the VOD path, the clip language, the id and one `only <start>-<end>` line per added range, in VOD seconds. Never re-proofread the whole clip.
+
+**5. Check the changes.** Before replying, run this for every changed id (subtitle-only and title-only changes included):
+
+```bash
+uv run python -m factory diff "<vod>" <id>
+```
+
+It lists every change of the recipe and subtitles since the clip's last render. Each line must come from a request of this round (the subtitle edits `prune-subs` removed and the range-mode fixes on added seconds belong to the span change that caused them). Undo any other change (put back the old value it shows) and run `diff` again, before rendering. `no snapshot: rendered before 0.2.1` means there is nothing to compare with: check against the recipe you read before the round instead.
+
+**6. Reply and render.** Build the reply from the `diff` output: one or two plain sentences per changed clip, in the user's language, with numbers in clip time and in VOD time (e.g. "Clip 2 now starts 3 s earlier, at 1:02:38 in the VOD; the word at 0:20 now says pain."), and the new title when it changed. No table, no file, command or agent names.
+- *GUI mode*: never run `factory render`. End your reply with a last line that is exactly `RENDER: <comma-separated ids>` listing only the clips whose video changes (any change but a title or description), with nothing after it, and stop. When only titles or descriptions changed, write no `RENDER:` line: the app shows the clips again. Route `Render failed:` as in step 6, sending a recipe error back to `clip-editor` in revision mode; after `Render done:` for a round of this step, reply in one short sentence that the clips are updated (the app shows them), not the full step 7 report.
+- Terminal: render only the changed clips, then give that short report and ask for more feedback:
+
+```bash
+uv run python -m factory render "<vod>" --ids <ids>
+```

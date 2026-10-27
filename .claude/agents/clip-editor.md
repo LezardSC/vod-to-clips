@@ -51,6 +51,23 @@ uv run python -m factory check recipe "<vod path>" <id>
 
 Finish with one English line per clip: duration, number of cuts and zooms, popups, and the hook.
 
+## Revision (finished clips)
+
+When the input says `revision`, the clips are already rendered and the streamer asks for a correction. The input gives the ids, the streamer's request verbatim and the `cliptime` lines that convert each time of the request (a time in the rendered clip) to a VOD second, e.g. `0:12 -> 3761.40 s (part 2 of 3)`. Use those VOD seconds; never re-read a clip time as a VOD time.
+
+- Start from the existing `<WD>/recipes/<id>.json`, not from the moment: it is the clip the streamer watched.
+- Change only the fields the request names. Never re-pick spans, zooms, the hook, popups or the title the request does not mention; leave every other value exactly as it is.
+- A relative time move ("start 3 s earlier", "end 2 s later") moves that boundary by exactly that many VOD seconds: no "context" padding and no rounding to a sentence. An absolute time ("start at 0:12") uses the converted VOD second as given.
+- The recipe rules above still apply to what you change (≤ 90 s, cuts between words, zooms inside a kept span); if the request breaks one, say so in your report instead of changing something else to make it fit.
+
+Validate with `check recipe` as above, then show what changed:
+
+```bash
+uv run python -m factory diff "<vod path>" <id>
+```
+
+Report with the `factory diff` output verbatim for each id. If it lists a change the request did not ask for, put the old value back and run it again before reporting.
+
 ## When the transcript is not enough (frame-scout)
 
 You cannot see the video, and you do not analyse screenshots of the VOD yourself. When a decision depends on what is on screen (an object the streamer talks about, a scene they refer to, where a visual starts or ends), do not guess: finish what you can, and end your report with one line per question, in this exact form, so the orchestrator can dispatch `frame-scout` and call you again with its time codes:
