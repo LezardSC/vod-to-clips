@@ -1,4 +1,5 @@
-from factory.geometry import compose, out_time
+from factory.geometry import clip_to_vod, compose, out_time, parse_clip_time
+import pytest
 from factory.schemas import Box, Layout, Span
 
 CAM = Box(x=1478, y=30, w=424, h=244)
@@ -125,3 +126,32 @@ def test_content_zoom_crop_stays_inside_the_frame():
     from factory.geometry import content_zoom_crop
     z = content_zoom_crop(compose(layout_b()), Box(x=1850, y=1040, w=60, h=40))
     assert z.x >= 0 and z.y >= 0 and z.right <= 1920 and z.bottom <= 1080
+
+
+SPANS = [Span(start=100, end=110), Span(start=200, end=220)]
+
+
+def test_clip_to_vod_inside_each_span():
+    assert clip_to_vod(5, SPANS) == (105, 0)
+    assert clip_to_vod(15, SPANS) == (205, 1)
+
+
+def test_clip_to_vod_on_a_cut_is_the_later_span():
+    assert clip_to_vod(10, SPANS) == (200, 1)
+
+
+def test_clip_to_vod_bounds():
+    assert clip_to_vod(0, SPANS) == (100, 0)
+    assert clip_to_vod(30, SPANS) == (220, 1)
+    assert clip_to_vod(30.01, SPANS) is None and clip_to_vod(-1, SPANS) is None
+
+
+def test_clip_to_vod_inverts_out_time():
+    for t in (0, 3.3, 9.99, 10.5, 29):
+        assert out_time(clip_to_vod(t, SPANS)[0], SPANS) == pytest.approx(t)
+
+
+def test_parse_clip_time_formats():
+    assert parse_clip_time("12") == 12 and parse_clip_time("0:12.5") == 12.5 and parse_clip_time("1:02:03") == 3723
+    with pytest.raises(ValueError):
+        parse_clip_time("12s")
