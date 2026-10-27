@@ -51,6 +51,15 @@ const fr = {
   layoutWarning: "Le cadrage automatique est peu sûr : regarde bien l'aperçu avant de garder ce moment.",
   openFolder: "Ouvrir le dossier",
   newVod: "Nouvelle VOD",
+  resumeTitle: "Cette VOD a déjà été traitée",
+  resumeClips: "Revoir les clips terminés",
+  resumeMoments: "Revenir à l'aperçu des moments",
+  resumeNew: "Tout recommencer",
+  clipChangePlaceholder: "Un changement pour ce clip ?",
+  sendClipChanges: "Envoyer les changements",
+  finished: "Terminé",
+  clipsReady: "Tes clips sont prêts.",
+  newClipsReady: "Nouvelle version prête",
 };
 
 const en: Record<keyof typeof fr, string> = {
@@ -104,6 +113,15 @@ const en: Record<keyof typeof fr, string> = {
   layoutWarning: "The automatic framing is uncertain: check the preview carefully before keeping this moment.",
   openFolder: "Open the folder",
   newVod: "New VOD",
+  resumeTitle: "This VOD was already worked on",
+  resumeClips: "Review the finished clips",
+  resumeMoments: "Back to the moment preview",
+  resumeNew: "Start over",
+  clipChangePlaceholder: "A change for this clip?",
+  sendClipChanges: "Send changes",
+  finished: "Finished",
+  clipsReady: "Your clips are ready.",
+  newClipsReady: "New version ready",
 };
 
 export const dictionaries = { fr, en };

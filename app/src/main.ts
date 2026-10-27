@@ -1,12 +1,14 @@
-import { DEMO, api, on, type Done, type Failure, type Phase, type Quota } from "./api";
+import { DEMO, api, on, type Clip, type Done, type Failure, type Phase, type Quota, type Resume } from "./api";
 import { showDone } from "./screens/done";
 import { showProgress, type ProgressView } from "./screens/progress";
+import { showResume } from "./screens/resume";
+import { showReview, type ReviewView } from "./screens/review";
 import { claudeReady, quotaLine, runSetup } from "./screens/setup";
 import { showValidate, type Moment, type ValidateView } from "./screens/validate";
 import { showVod } from "./screens/vod";
 import { type Lang, onLangChange, setLang, startupLang, t } from "./i18n";
 
-type Screen = "vod" | "progress" | "validate" | "done" | "setup";
+type Screen = "vod" | "progress" | "validate" | "done" | "setup" | "resume" | "review";
 
 const screen = document.querySelector<HTMLElement>("#screen")!;
 const quota = document.querySelector<HTMLElement>("#quota")!;
@@ -16,7 +18,10 @@ const banner = document.querySelector<HTMLElement>("#banner")!;
 let current: Screen | null = null;
 let progress: ProgressView | null = null;
 let validate: ValidateView | null = null;
+let review: ReviewView | null = null;
 let lastMoments: Moment[] = [];
+let lastClips: Clip[] = [];
+let lastResume: Resume = { moments: 0, clips: 0 };
 let lastDone: Done | null = null;
 /** Everything Claude said since the job started, replayed when the validation screen opens. */
 let transcript: string[] = [];
@@ -34,6 +39,18 @@ function fail(failure: Failure | string) {
     details.append(summary, pre);
     banner.append(details);
   }
+}
+
+function renderResume() {
+  showResume(screen, lastResume, (start) => void api.resumeJob(start).catch(fail));
+}
+
+function showResult(done: Done) {
+  current = "done";
+  lastDone = done;
+  syncLanguageControl();
+  renderDone(done);
+  if (!done.ok) fail(done.message);
 }
 
 function renderDone(done: Done) {
@@ -82,6 +99,14 @@ function go(next: Screen) {
     });
     for (const said of transcript) validate.say(said);
     validate.setMoments(lastMoments);
+  } else if (next === "resume") renderResume();
+  else if (next === "review") {
+    review = showReview(screen, lastClips, {
+      send: (text) => void api.sendMessage(text).catch(fail),
+      finish: () =>
+        showResult({ ok: true, message: t("clipsReady"), files: lastClips.map((c) => c.file) }),
+      cancel: () => void api.cancelJob(),
+    });
   }
 }
 
@@ -95,6 +120,13 @@ function onPhase({ phase, busy }: { phase: Phase; busy: boolean }) {
     case "Validating":
       go("validate");
       validate?.setBusy(busy);
+      break;
+    case "Choosing":
+      go("resume");
+      break;
+    case "Reviewing":
+      go("review");
+      review?.setBusy(busy);
       break;
     case "Done":
       break; // the `done` event shows the result
@@ -110,6 +142,11 @@ function onPhase({ phase, busy }: { phase: Phase; busy: boolean }) {
       }
       break;
     default:
+      // A review round (Editing, Rendering) keeps the review screen, busy.
+      if (current === "review") {
+        review?.setBusy(busy);
+        break;
+      }
       // After the user's chat message the pipeline goes back to Selecting/Editing: stay on the validation screen.
       if (current === "validate" && phase.kind !== "Rendering") {
         validate?.setBusy(busy);
@@ -138,6 +175,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   await on<string>("say", (text) => {
     transcript.push(text);
     if (current === "validate") validate?.say(text);
+    else if (current === "review") review?.say(text);
     else progress?.say(text);
   });
   await on<string>("progress", (line) => progress?.line(line));
@@ -146,13 +184,15 @@ window.addEventListener("DOMContentLoaded", async () => {
     lastMoments = payload.moments;
     validate?.setMoments(lastMoments);
   });
-  await on<Done>("done", (done) => {
-    current = "done";
-    lastDone = done;
-    syncLanguageControl();
-    renderDone(done);
-    if (!done.ok) fail(done.message);
+  await on<Resume>("resume", (r) => {
+    lastResume = r;
+    if (current === "resume") renderResume();
   });
+  await on<{ moments: number; clips: Clip[] }>("clips", (payload) => {
+    lastClips = payload.clips;
+    if (current === "review") review?.setClips(lastClips);
+  });
+  await on<Done>("done", showResult);
 
   onLangChange(applyLanguage);
   const stored = await api.getLang().catch(() => null);

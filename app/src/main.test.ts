@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 // Plain paths: happy-dom replaces the global URL, which breaks `new URL(..., import.meta.url)`.
 // Without the <link>/<script> tags, happy-dom does not try to load them.
@@ -29,5 +29,63 @@ describe("index.html", () => {
     // shows a French UI while the skill and Python run in English.
     expect(main).toMatch(/startupLang\(/);
     expect(main).toMatch(/if \(startup\.save\) void api\.setLang\(startup\.lang\)/);
+  });
+});
+
+describe("review wiring", () => {
+  type Handler = (payload: unknown) => void;
+
+  async function boot() {
+    vi.resetModules();
+    const handlers = new Map<string, Handler>();
+    vi.doMock("@tauri-apps/api/core", () => ({ convertFileSrc: (p: string) => `asset://${p}`, invoke: vi.fn() }));
+    vi.doMock("./api", () => ({
+      DEMO: false,
+      api: {
+        getLang: async () => "en",
+        setLang: async () => {},
+        sendMessage: async () => {},
+        resumeJob: async () => {},
+        cancelJob: async () => {},
+        openOutput: async () => {},
+      },
+      on: async (event: string, handler: Handler) => void handlers.set(event, handler),
+    }));
+    vi.doMock("./screens/setup", () => ({ claudeReady: async () => {}, quotaLine: () => "", runSetup: async () => {} }));
+    vi.doMock("./screens/vod", () => ({ showVod: () => {} }));
+    document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
+    await import("./main");
+    window.dispatchEvent(new Event("DOMContentLoaded"));
+    await vi.waitFor(() => expect(handlers.has("done")).toBe(true));
+    await new Promise((r) => setTimeout(r, 0));
+    return handlers;
+  }
+
+  const clips = [
+    { id: 1, file: "C:/clips/1.mp4", title: "one", description: "", duration: 30 },
+    { id: 2, file: "C:/clips/2.mp4", title: "two", description: "", duration: 40 },
+  ];
+
+  it("reviewing_phase_shows_review_screen", async () => {
+    const handlers = await boot();
+    handlers.get("phase")!({ phase: { kind: "Choosing" }, busy: false });
+    handlers.get("resume")!({ moments: 3, clips: 2 });
+    expect(document.querySelectorAll("#screen button").length).toBe(3);
+    handlers.get("clips")!({ moments: 3, clips });
+    handlers.get("phase")!({ phase: { kind: "Reviewing" }, busy: false });
+    expect(document.querySelectorAll("#screen video").length).toBe(2);
+    // A review round keeps the review screen.
+    handlers.get("phase")!({ phase: { kind: "Editing" }, busy: true });
+    expect(document.querySelectorAll("#screen video").length).toBe(2);
+  });
+
+  it("finished_shows_done_with_clip_files", async () => {
+    const handlers = await boot();
+    handlers.get("clips")!({ moments: 3, clips });
+    handlers.get("phase")!({ phase: { kind: "Reviewing" }, busy: false });
+    document.querySelector<HTMLButtonElement>("#finish")!.click();
+    const screen = document.querySelector("#screen")!;
+    expect(screen.querySelector("h2")!.textContent).toBe("Your clips are ready.");
+    expect([...screen.querySelectorAll("li")].map((li) => li.textContent)).toEqual(clips.map((c) => c.file));
   });
 });
