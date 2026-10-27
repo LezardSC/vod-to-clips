@@ -108,6 +108,7 @@ Flow:
 3. The streamer answers **in Claude** in natural language ("keep 1, 3, 5; start 3 ten seconds earlier; on 2 the camera is wrong, it's bottom-left").
 4. Only validated moments are edited.
 5. Delivery to `d:/clips/<VOD date>/` *(Claude's call, proposed and not contested)*: MP4 files + one text file per clip with title and suggested post description.
+6. *(2026-10-27)* A second review round on the finished clips (step 9 below).
 
 ## 8. Architecture
 
@@ -176,6 +177,16 @@ Per clip, a JSON recipe:
 - **Chat message pop-ups**: when the streamer reads or reacts to a viewer's message, the edit recipe may request showing that message briefly (Twitch-style bubble: display name in the viewer's color, badges, text, emotes; quick fade in and out (≈ 0.08 s), shown for a few seconds). Rendered locally from the downloaded chat JSON (`commenter.display_name`, `message.user_color`, `message.user_badges`, `message.fragments[].emoticon.emoticon_id`; emote/badge images fetched from Twitch's public CDN and cached) — no external site. Placed in the content area, clear of subtitles and TikTok UI zones: the real height of the hook and of the bubble is measured first, and either is moved above/below the subtitle band (or scaled down if nothing fits); the hook is centred left of the right-hand button strip. Only available when chat was fetched.
 - Export 1080×1920, H.264 + AAC, TikTok/Reels-friendly.
 - **Check**: for each rendered clip, a still with the TikTok safe-zone overlay is produced for quick review.
+
+### Step 9 — Clip review *(2026-10-27, spec: `docs/superpowers/specs/2026-10-27-clip-review-design.md`)*
+
+After the render the streamer watches the real clips and sends per-clip corrections in plain words, as many rounds as needed (skill step 8, entered by a `Clip changes:` message or a correction in the terminal).
+
+- **Minimal edit**: only clips with a request change, only in what was asked. `clip-editor` runs in a revision mode (current recipe in, everything not mentioned kept as is); a subtitle word fix touches that word only in `subs/<id>.json`; `subtitle-checker` only sees the added time range; a title change re-renders no video.
+- **Times**: times given about a rendered clip are clip time (after cuts); `factory cliptime <vod> <id> <t>...` converts them to VOD time, never the agent. A start/end change is written back to `moments.json`.
+- **Check**: `factory diff <id>` lists every recipe field that changed; the reply to the streamer (with numbers) is built from it. `factory retitle <id>` applies a title/description change, `factory prune-subs <id>` drops subtitle words outside the new spans.
+- **Previous versions**: before a clip file is replaced, its `.mp4`, `.txt` and `_safezone.png` move to `previous/<NN>_<slug>.v<n>.*` in the same output folder (next free `n`, nothing is ever overwritten). `<WD>/rendered.json` records the current files per clip id (rebuilt from recipes and the output folder for older VODs); `factory clips` lists them and `factory retire [--except ids]` moves clips of dropped moments to `previous/`.
+- **Reopening a VOD** with finished clips offers: review the finished clips, back to the moment preview (re-edits the kept moments from scratch), or start over (a new selection; old clips move to `previous/`). The skill receives the choice as `--start clips|moments|new`.
 
 ## 9. Model choice
 

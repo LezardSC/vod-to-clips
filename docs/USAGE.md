@@ -40,6 +40,14 @@ Then in Claude Code:
    - `01_title.txt`: the title and description to post;
    - `01_title_safezone.png`: a check image showing in red the areas TikTok covers.
 
+## Fixing a finished clip
+
+After the render, watch the clips and tell Claude what to change, per clip, in plain words: "start 3 seconds earlier", "the subtitle at 0:20 says pin, it's pain", "the zoom at 0:12 should be on my face". Times are the ones you see in the clip you are watching. Only the clips you comment on are redone, and only for what you asked; Claude answers with exactly what changed. In the app, each clip has its own box on the review screen and "Send changes" sends the round. You can repeat as many times as you want. In the terminal, just write the correction after Claude's report.
+
+The new version keeps the usual file name. The old one is kept in a `previous/` folder next to the clips (`previous/01_title.v1.mp4`, then `v2`...), so you can always go back.
+
+When you open a VOD you already worked on, the app asks: review the finished clips, go back to the moment preview, or start over. Starting over moves the old clips to `previous/`.
+
 ## Better quality (OBS)
 
 **Separate mic track** (more reliable joke-pause detection, subtitles without the content's voices):
