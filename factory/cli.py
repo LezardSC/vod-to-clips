@@ -8,6 +8,7 @@ from pathlib import Path
 from . import demo, page, prepare
 from .checks import outside_vod_problems, recipe_problems
 from .extract import extract
+from .geometry import clip_to_vod, parse_clip_time
 from .lang import tr
 from .media import FfmpegError, frame_sheets
 from .paths import WorkDir, local_path, open_path
@@ -60,6 +61,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("vod")
     s.add_argument("start", type=float)
     s.add_argument("end", type=float)
+
+    s = sub.add_parser("cliptime", help="turn times on a rendered clip (after cuts) into VOD seconds")
+    s.add_argument("vod")
+    s.add_argument("id", type=int)
+    s.add_argument("times", nargs="+")
 
     s = sub.add_parser("frames", help="contact sheets of the VOD over a period, to see what is on screen")
     s.add_argument("vod")
@@ -236,6 +242,36 @@ def _cmd_words(args, wd: WorkDir) -> int:
     return 0
 
 
+def _cmd_cliptime(args, wd: WorkDir) -> int:
+    # Output lines are machine-read by the skill: English, never translated.
+    spans = load_json(Recipe, wd.recipe(args.id)).spans
+    total = sum(s.end - s.start for s in spans)
+    lines = []
+    for raw in args.times:
+        try:
+            t = parse_clip_time(raw)
+        except ValueError:
+            t = None
+        hit = clip_to_vod(t, spans) if t is not None else None
+        if hit is None:
+            why = (tr(f"« {raw} » n'est pas un temps de clip (ex. 12, 0:12.5)", f"\"{raw}\" is not a clip time (e.g. 12, 0:12.5)")
+                   if t is None else tr(f"{raw} dépasse la fin du clip", f"{raw} is past the end of the clip"))
+            print(f"{why} - " + tr(f"durée du clip : {total:.2f} s", f"clip length: {total:.2f} s"), file=sys.stderr)
+            return 2
+        vod, i = hit
+        line = f"{raw} -> {vod:.2f} s (part {i + 1} of {len(spans)})"
+        acc = 0.0
+        for k, s in enumerate(spans[:-1]):  # a cut sits between part k+1 and part k+2
+            acc += s.end - s.start
+            if abs(t - acc) <= 0.05:
+                line += f" at a cut (part {k + 1} ends {s.end:.2f} s)"
+                break
+        lines.append(line)
+    print("\n".join(lines))
+    print(f"clip length: {total:.2f} s")
+    return 0
+
+
 def _cmd_check(args, wd: WorkDir) -> int:
     # Says so on success: a silent check left Claude unsure it had run.
     if args.kind == "moments":
@@ -327,7 +363,7 @@ _NO_VOD_COMMANDS = {"demo-render": _cmd_demo_render}
 
 COMMANDS = {"prepare": _cmd_prepare, "layouts": _cmd_layouts, "page": _cmd_page, "moments": _cmd_moments,
             "extract": _cmd_extract, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
-            "retranscribe": _cmd_retranscribe, "frames": _cmd_frames,
+            "retranscribe": _cmd_retranscribe, "cliptime": _cmd_cliptime, "frames": _cmd_frames,
             "demo-snapshot": _cmd_demo_snapshot}
 
 

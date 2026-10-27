@@ -1,5 +1,6 @@
 """Vertical composition geometry and source→output time mapping."""
 
+import re
 from dataclasses import dataclass
 
 from .config import OUT_H, OUT_W, SRC_H, SRC_W
@@ -91,6 +92,35 @@ def out_time(t: float, spans: list[Span]) -> float | None:
         if s.start <= t <= s.end:
             return acc + (t - s.start)
         acc += s.end - s.start
+    return None
+
+
+def parse_clip_time(s: str) -> float:
+    """A time typed on a rendered clip: seconds ("12", "12.5") or clock ("0:12", "0:12.5", "1:02:03")."""
+    parts = s.strip().split(":")
+    if not 1 <= len(parts) <= 3 or not all(re.fullmatch(r"\d+(\.\d+)?", p) for p in parts):
+        raise ValueError(f"not a clip time: {s!r}")
+    if any("." in p for p in parts[:-1]):
+        raise ValueError(f"not a clip time: {s!r}")
+    t = 0.0
+    for p in parts:
+        t = t * 60 + float(p)
+    return t
+
+
+def clip_to_vod(t: float, spans: list[Span]) -> tuple[float, int] | None:
+    """Inverse of out_time: VOD second and 0-based span index for a time on the rendered clip. A time on a cut
+    belongs to the later span; the clip's very end maps to the last span's end."""
+    if t < 0:
+        return None
+    acc = 0.0
+    for i, s in enumerate(spans):
+        length = s.end - s.start
+        if t < acc + length:
+            return s.start + (t - acc), i
+        acc += length
+    if spans and t <= acc:
+        return spans[-1].end, len(spans) - 1
     return None
 
 
