@@ -88,3 +88,13 @@ def test_force_utf8_ignores_streams_without_reconfigure(monkeypatch):
     monkeypatch.setattr(sys, "stdout", io.StringIO())
     monkeypatch.setattr(sys, "stderr", object())
     _force_utf8()
+
+
+def test_unknown_clip_language_is_a_sentence(mono_track_vod, tmp_path, capsys):
+    wd = WorkDir(mono_track_vod, root=tmp_path)
+    wd.transcript.write_text('{"segments": []}', encoding="utf-8")
+    wd.audio_mix.write_bytes(b"x")
+    wd.mark_done("transcribe", source="mix", language="xx")
+    assert main(["retranscribe", str(mono_track_vod), "1", "2"], work_root=tmp_path) == 2
+    err = capsys.readouterr().err
+    assert "'xx'" in err and "state.json" in err and "en, fr" in err and "Traceback" not in err

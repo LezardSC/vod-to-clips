@@ -132,6 +132,9 @@ def test_elisions_are_never_split_across_cues(tmp_path):
     ("en", "rape", True), ("en", "raped", True), ("en", "suicidal", True), ("en", "nazis", True),
     ("en", "porn", True), ("en", "cocaine", True), ("en", "pedophile", True),
     ("en", "therapist", False), ("en", "grape", False), ("en", "scrape", False), ("en", "violer", False),
+    ("en", "paedophiles", True), ("en", "pedo", True), ("en", "pedometer", False), ("en", "pedology", False),
+    ("fr", "pédophile", True), ("fr", "pedophilie", True), ("fr", "pédos", True),
+    ("fr", "pédologie", False), ("fr", "pédodontie", False),
 ])
 def test_automatic_censor_follows_the_vod_language(lang, word, censored):
     out = apply_edits([Word(1.0, 1.2, f" {word}", 0.9)], None, language=lang)

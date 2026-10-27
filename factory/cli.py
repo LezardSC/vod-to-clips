@@ -98,8 +98,9 @@ def _subs_problems(wd: WorkDir, moment_id: int, edits) -> list[str]:
     if moment is None:
         return [f"subtitles {moment_id}: unknown moment"]
     recipe = load_json(Recipe, wd.recipe(moment_id))
+    language = wd.language()  # an unsupported one is not a subtitle problem: fails on its own
     try:
-        apply_edits(clip_words(wd, moment, recipe.spans), edits, language=wd.language())
+        apply_edits(clip_words(wd, moment, recipe.spans), edits, language=language)
     except ValueError as e:
         return [tr(f"sous-titres {moment_id} : {e} parmi les mots affichés (relancer `factory subs`)",
                    f"subtitles {moment_id}: {e} among the displayed words (re-run `factory subs`)")]

@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 
 from . import config
+from .lang import tr
+from .schemas import SchemaError
 
 _WIN_DRIVE = re.compile(r"^([A-Za-z]):[\\/](.*)$")
 
@@ -171,7 +173,12 @@ class WorkDir:
     def language(self) -> str:
         """Language the VOD was transcribed in (its clips are written in it); work dirs from before it was
         recorded are all French."""
-        return self.meta("transcribe").get("language", "fr")
+        language = self.meta("transcribe").get("language", "fr")
+        if language not in config.CENSOR_PATTERNS:
+            supported = ", ".join(sorted(config.CENSOR_PATTERNS))
+            raise SchemaError(tr(f"langue de clip non prise en charge '{language}' dans {self.state} (possibles : {supported})",
+                                 f"unsupported clip language '{language}' in {self.state} (supported: {supported})"))
+        return language
 
     def mark_done(self, step: str, **meta) -> None:
         st = self._load_state()
