@@ -42,7 +42,7 @@ uv run python -m factory clips "<vod>"
 
 When its `clips` list is empty (and always in *GUI mode* without `--start`), ask whether to reuse the existing moments (give their count; they may include earlier time adjustments) or to redo the selection (this overwrites `moments.json`, as a new `clip-selector` pass). When it lists clips, ask a three-way question instead:
 - **Review the finished clips** (give their count): list them, one line each (number, title, duration), ask what to change, and handle the answer with step 8.
-- **Back to the moments**: reuse them as below. At step 6, before `extract`, move aside the clip of every moment not kept: `uv run python -m factory retire "<vod>" --except <kept ids>`.
+- **Back to the moments**: reuse them as below. At step 6, before `extract`, move aside the clip of every moment not kept: `uv run python -m factory retire "<vod>" --except <kept ids>`, the kept ids comma-separated (e.g. `--except 1,3`).
 - **Start over**: a new selection; first move every finished clip of this VOD aside with `uv run python -m factory retire "<vod>"`.
 
 Clips moved aside are kept in the `previous` folder next to the clips. On reuse, skip the agent, run `check moments` and go to step 3; `layouts` keeps the layouts already computed for the same windows. On redo, or when there is no `moments.json`:
@@ -114,16 +114,15 @@ Each line gives the VOD second, the part of the clip it falls in, and whether it
 
 **2. Route each request by kind** (one clip can get several):
 - Start/end, cuts, zooms, hook, chat pop-ups: dispatch `clip-editor` in revision mode with `<WD>`, the VOD path, the clip language, the word `revision`, the ids, each request verbatim and its `cliptime` lines verbatim.
-- A wrong or uncensored subtitle word: no agent. Find the word in the output of `factory subs` for that id (the word the streamer quotes, at the converted VOD second), change only that entry of `<WD>/subs/<id>.json` (a `fixes` entry `{"at": <word start>, "text": "<right word>"}`, or its start in `censor`; create the file as `{"moment_id": <id>}` first if it is missing), keep every other entry, then run `check subs`.
+- A wrong or uncensored subtitle word: no agent. Find the word in the output of `factory subs` for that id (the word the streamer quotes, at the converted VOD second), change only that entry of `<WD>/subs/<id>.json` (a `fixes` entry `{"at": <word start>, "text": "<right word>"}`, or add the word's start to `censor`; create the file as `{"moment_id": <id>}` first if it is missing), keep every other entry, then run `check subs`.
 - Camera or content framing: edit `<WD>/layouts/<id>.json` as in step 5, or re-dispatch `layout-checker` with `<WD>`, the VOD path, the id and the streamer's remark.
-- Post title or description: edit only `post_title` / `post_description` in `<WD>/recipes/<id>.json`, in the clip language, then run `check recipe`. If the clip's video is not re-rendered this round, also run `retitle` (it renames the clip's files and rewrites its `.txt` without a new render; *GUI mode*: it is one of the factory commands this skill gives, so run it yourself); a re-rendered clip takes the new title by itself.
+- Post title or description: edit only `post_title` / `post_description` in `<WD>/recipes/<id>.json`, in the clip language, then run `check recipe`. Its files are renamed in 6., after `diff`.
 - Something the clip does not show ("you can't see the cube"): dispatch `frame-scout` with `<WD>`, the VOD path, the period in VOD seconds and the question, then `clip-editor` in revision mode as above, adding the scout's time codes verbatim.
 
 ```bash
 uv run python -m factory subs "<vod>" <id>
 uv run python -m factory check subs "<vod>" <id>
 uv run python -m factory check recipe "<vod>" <id>
-uv run python -m factory retitle "<vod>" <id>
 ```
 
 **3. Moment bounds.** When the streamer changed a clip's start or end, also write the new first-span start or last-span end to that moment's `start` / `end` in `<WD>/moments.json`, extend or trim its `speakers` to match (as in step 5), then run `check moments`, so going back to the moments later keeps the change.
@@ -144,8 +143,14 @@ uv run python -m factory diff "<vod>" <id>
 
 It lists every change of the recipe and subtitles since the clip's last render. Each line must come from a request of this round (the subtitle edits `prune-subs` removed and the range-mode fixes on added seconds belong to the span change that caused them). Undo any other change (put back the old value it shows) and run `diff` again, before rendering. `no snapshot: rendered before 0.2.1` means there is nothing to compare with: check against the recipe you read before the round instead.
 
-**6. Reply and render.** Build the reply from the `diff` output: one or two plain sentences per changed clip, in the user's language, with numbers in clip time and in VOD time (e.g. "Clip 2 now starts 3 s earlier, at 1:02:38 in the VOD; the word at 0:20 now says pain."), and the new title when it changed. No table, no file, command or agent names.
-- *GUI mode*: never run `factory render`. End your reply with a last line that is exactly `RENDER: <comma-separated ids>` listing only the clips whose video changes (any change but a title or description), with nothing after it, and stop. When only titles or descriptions changed, write no `RENDER:` line: the app shows the clips again. Route `Render failed:` as in step 6, sending a recipe error back to `clip-editor` in revision mode; after `Render done:` for a round of this step, reply in one short sentence that the clips are updated (the app shows them), not the full step 7 report.
+**6. Reply and render.** For each clip whose only changes this round are its title or description (no other `diff` line), apply them to its files now, without a render (it renames the clip's files and rewrites its `.txt`; *GUI mode*: it is one of the factory commands this skill gives, so run it yourself); a re-rendered clip takes the new title by itself:
+
+```bash
+uv run python -m factory retitle "<vod>" <id>
+```
+
+Build the reply from the `diff` output: one or two plain sentences per changed clip, in the user's language, with numbers in clip time and in VOD time (e.g. "Clip 2 now starts 3 s earlier, at 1:02:38 in the VOD; the word at 0:20 now says pain."), and the new title when it changed. No table, no file, command or agent names.
+- *GUI mode*: never run `factory render`. End your reply with a last line that is exactly `RENDER: <comma-separated ids>` listing only the clips whose video changes (any change but a title or description), with nothing after it, and stop. When only titles or descriptions changed, write no `RENDER:` line: the app shows the clips again. Route `Render failed:` as in step 6, sending a recipe error back to `clip-editor` in revision mode; a `cannot move … close it` error (or `impossible de déplacer … fermer le fichier` in French) means another program holds the clip file open: dispatch no agent and write no `RENDER:` line, tell the streamer which file to close (a player, a preview, an upload) and to send the round again; after `Render done:` for a round of this step, reply in one short sentence that the clips are updated (the app shows them), not the full step 7 report.
 - Terminal: render only the changed clips, then give that short report and ask for more feedback:
 
 ```bash

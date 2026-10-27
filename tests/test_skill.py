@@ -55,3 +55,19 @@ def test_start_modes_are_documented():
 
 def test_title_only_change_does_not_render():
     assert "factory retitle" in SKILL
+
+
+def test_retitle_runs_after_the_diff():
+    # retitle updates the snapshot's title: run before diff, a title change would diff as "no change".
+    review = SKILL[SKILL.index("## 8."):]
+    assert review.index("factory diff") < review.index("factory retitle")
+
+
+def test_locked_clip_file_is_not_routed_to_an_agent():
+    review = SKILL[SKILL.index("## 8."):]
+    rule = next(p for p in review.split("; ") if "cannot move" in p)
+    assert "no agent" in rule and "no `RENDER:` line" in rule and "send the round again" in rule, rule
+
+
+def test_retire_except_ids_are_comma_separated():
+    assert "--except 1,3" in SKILL
