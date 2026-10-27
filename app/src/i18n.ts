@@ -60,6 +60,9 @@ const fr = {
   finished: "Terminé",
   clipsReady: "Tes clips sont prêts.",
   newClipsReady: "Nouvelle version prête",
+  noClips: "Aucun clip terminé à revoir pour cette VOD.",
+  clipNotePlaceholder: "Autre chose pour Claude ?",
+  clipsPending: "Claude met à jour les clips…",
 };
 
 const en: Record<keyof typeof fr, string> = {
@@ -122,6 +125,9 @@ const en: Record<keyof typeof fr, string> = {
   finished: "Finished",
   clipsReady: "Your clips are ready.",
   newClipsReady: "New version ready",
+  noClips: "No finished clip to review for this VOD.",
+  clipNotePlaceholder: "Anything else for Claude?",
+  clipsPending: "Claude is updating the clips…",
 };
 
 export const dictionaries = { fr, en };

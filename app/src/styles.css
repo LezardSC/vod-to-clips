@@ -52,3 +52,6 @@ h1 { margin: 0; font-size: 1.3rem; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .waiting::after { animation-duration: 3s; } }
+
+/* Review screen: the moment cards are reused; the send button is blue once there is something to send. */
+#send-clips:not(:disabled) { background: #2563c9; border-color: #1c4c9c; }
