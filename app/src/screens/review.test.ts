@@ -13,9 +13,8 @@ const clip = (id: number): Clip => ({
   duration: 42,
 });
 
-function mount(clips: Clip[]) {
+function mount(clips: Clip[], send = vi.fn(() => Promise.resolve())) {
   const root = document.createElement("div");
-  const send = vi.fn();
   const view = showReview(root, clips, { send, finish: () => {}, cancel: () => {} });
   view.setClips(clips);
   const sendButton = root.querySelector<HTMLButtonElement>("#send-clips")!;
@@ -59,5 +58,38 @@ describe("review screen", () => {
     const { root } = mount([clip(1)]);
     expect(root.querySelector("video")!.src).toContain("?v=");
     expect(root.querySelector(".moment")!.textContent).toContain("1. title 1");
+  });
+
+  it("review_round_keeps_every_reply", () => {
+    const { root, view, sendButton } = mount([clip(1)]);
+    const box = root.querySelector("textarea")!;
+    box.value = "start 3 s earlier";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    sendButton.click();
+    view.say("Clip 1 now starts 3 s earlier, at 1:02:07.");
+    view.say("The clips are updated.");
+    const reply = root.querySelector(".reply")!.textContent!;
+    expect(reply).toContain("1:02:07");
+    expect(reply).toContain("updated");
+    box.value = "shorter title";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    sendButton.click();
+    expect(root.querySelector(".reply")!.textContent).toBe("");
+  });
+
+  it("review_failed_send_puts_the_requests_back", async () => {
+    const { root, sendButton } = mount([clip(1), clip(2)], vi.fn(() => Promise.reject(new Error("busy"))));
+    const box = root.querySelectorAll("textarea")[1];
+    box.value = "cut the end";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    const note = root.querySelector<HTMLInputElement>("input[name=note]")!;
+    note.value = "thanks";
+    sendButton.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(root.querySelectorAll("textarea")[1].value).toBe("cut the end");
+    expect(note.value).toBe("thanks");
+    expect(root.querySelector<HTMLElement>(".pending")!.hidden).toBe(true);
+    expect(sendButton.disabled).toBe(false);
+    for (const video of root.querySelectorAll("video")) expect(video.hasAttribute("src")).toBe(true);
   });
 });

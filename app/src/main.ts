@@ -102,7 +102,11 @@ function go(next: Screen) {
   } else if (next === "resume") renderResume();
   else if (next === "review") {
     review = showReview(screen, lastClips, {
-      send: (text) => void api.sendMessage(text).catch(fail),
+      send: (text) =>
+        api.sendMessage(text).catch((e) => {
+          fail(e);
+          throw e;
+        }),
       finish: () =>
         showResult({ ok: true, message: t("clipsReady"), files: lastClips.map((c) => c.file) }),
       cancel: () => void api.cancelJob(),
