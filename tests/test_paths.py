@@ -115,11 +115,13 @@ def test_local_path_converts_drive_under_wsl(monkeypatch):
 
 def test_local_path_keeps_drive_on_windows(monkeypatch):
     monkeypatch.setattr(config, "IS_WINDOWS", True)
+    monkeypatch.setattr(config, "IS_WSL", False)  # detected True when the suite runs under WSL
     assert str(local_path("D:\\Mes VODs\\été.mp4")) == "D:\\Mes VODs\\été.mp4"
 
 
 def test_native_path_is_plain_str_on_windows(monkeypatch):
     monkeypatch.setattr(config, "IS_WINDOWS", True)
+    monkeypatch.setattr(config, "IS_WSL", False)  # detected True when the suite runs under WSL
 
     def no_wslpath(*a, **k):
         raise AssertionError("wslpath must not run on Windows")
