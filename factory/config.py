@@ -36,11 +36,13 @@ SAFE_RIGHT_X, SAFE_RIGHT_Y = 940, 820
 SAFE_LEFT_X = 40
 SAFE_TOP_Y = 160
 
+# Bundled OFL fonts (factory/fonts), the same on every OS: Anton for subtitles and hooks, Liberation Sans
+# (Arial's metrics) for chat bubbles.
 FONTS_DIR = Path(os.environ["FACTORY_FONTS"]) if os.environ.get("FACTORY_FONTS") else (
-    Path("C:/Windows/Fonts") if IS_WINDOWS else Path("/mnt/c/Windows/Fonts"))
-SUB_FONT = FONTS_DIR / "impact.ttf"
-SUB_FONT_NAME = "Impact"
-SUB_SIZE = 80
+    Path(__file__).resolve().parent / "fonts")
+SUB_FONT = FONTS_DIR / "Anton-Regular.ttf"
+SUB_FONT_NAME = "Anton"
+SUB_SIZE = 104  # libass sizes by line height (1.73 em for Anton): 104 gives Impact-at-80 capitals
 SUB_OUTLINE = 6
 SUB_HIGHLIGHT = "#FFE000"
 SUB_HIGHLIGHT_CONTENT = "#7FD4FF"  # highlight for the watched content's speech (cartoon, video), the streamer's stays yellow
@@ -48,8 +50,8 @@ SUB_POS = (500, 820)  # bottom of the line: its middle sits at 60 % of the heigh
 # Band the subtitle line can cover (text is bottom-anchored at SUB_POS): nothing else may be drawn there.
 SUB_BAND = (SUB_POS[1] - 120, SUB_POS[1] + 10)
 
-BUBBLE_FONT = FONTS_DIR / "arialbd.ttf"
-BUBBLE_FONT_REGULAR = FONTS_DIR / "arial.ttf"
+BUBBLE_FONT = FONTS_DIR / "LiberationSans-Bold.ttf"
+BUBBLE_FONT_REGULAR = FONTS_DIR / "LiberationSans-Regular.ttf"
 
 CUT_FADE = 0.03
 POPUP_FADE = 0.08

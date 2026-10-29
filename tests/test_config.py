@@ -2,6 +2,9 @@ import importlib
 import sys
 from pathlib import Path
 
+import pytest
+from PIL import ImageFont
+
 from factory import config
 
 
@@ -14,22 +17,31 @@ def test_config_env_overrides(monkeypatch, tmp_path):
         assert config.WORK_ROOT == tmp_path / "home" / "work"
         assert config.CLIPS_ROOT == tmp_path / "clips"
         assert config.FONTS_DIR == tmp_path / "fonts"
-        assert config.SUB_FONT == tmp_path / "fonts" / "impact.ttf"
+        assert config.SUB_FONT == tmp_path / "fonts" / "Anton-Regular.ttf"
     finally:
         monkeypatch.undo()
         importlib.reload(config)
 
 
-def test_config_defaults_off_windows(monkeypatch):
+@pytest.mark.parametrize("platform, clips", [("linux", Path.home() / "clips"),
+                                              ("win32", Path.home() / "Videos" / "clips")])
+def test_config_defaults(monkeypatch, platform, clips):
     for var in ("FACTORY_HOME", "FACTORY_CLIPS", "FACTORY_FONTS"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", platform)
     try:
         importlib.reload(config)
-        assert not config.IS_WINDOWS
-        assert config.CLIPS_ROOT == Path.home() / "clips"
-        assert config.FONTS_DIR == Path("/mnt/c/Windows/Fonts")
+        assert config.IS_WINDOWS == (platform == "win32")
+        assert config.CLIPS_ROOT == clips
+        assert config.FONTS_DIR == config.PROJECT / "factory" / "fonts"
         assert config.WORK_ROOT == config.PROJECT / "work"
     finally:
         monkeypatch.undo()
         importlib.reload(config)
+
+
+def test_bundled_fonts_exist():
+    for font in (config.SUB_FONT, config.BUBBLE_FONT, config.BUBBLE_FONT_REGULAR):
+        assert font.is_file(), font
+    # libass finds the subtitle font by the family name the ASS header gives.
+    assert ImageFont.truetype(str(config.SUB_FONT), 10).getname()[0] == config.SUB_FONT_NAME
