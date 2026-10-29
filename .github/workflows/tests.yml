@@ -53,6 +53,8 @@ jobs:
           cache-dependency-path: app/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -60,7 +62,15 @@ jobs:
 
       - run: npm ci
 
+      - run: npx tsc --noEmit
+
       - run: npm test
+
+      - run: cargo fmt --check
+        working-directory: app/src-tauri
+
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: app/src-tauri
 
       - run: cargo test
         working-directory: app/src-tauri
