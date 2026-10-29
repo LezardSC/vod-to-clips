@@ -20,14 +20,14 @@ def test_config_env_overrides(monkeypatch, tmp_path):
         importlib.reload(config)
 
 
-def test_config_defaults_unchanged_off_windows(monkeypatch):
+def test_config_defaults_off_windows(monkeypatch):
     for var in ("FACTORY_HOME", "FACTORY_CLIPS", "FACTORY_FONTS"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(sys, "platform", "linux")
     try:
         importlib.reload(config)
         assert not config.IS_WINDOWS
-        assert config.CLIPS_ROOT == Path("/mnt/d/clips")
+        assert config.CLIPS_ROOT == Path.home() / "clips"
         assert config.FONTS_DIR == Path("/mnt/c/Windows/Fonts")
         assert config.WORK_ROOT == config.PROJECT / "work"
     finally:

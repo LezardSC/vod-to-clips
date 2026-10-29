@@ -11,7 +11,7 @@ PROJECT = Path(__file__).resolve().parent.parent
 WORK_ROOT = (Path(os.environ["FACTORY_HOME"]) if os.environ.get("FACTORY_HOME") else PROJECT) / "work"
 MODELS_DIR = PROJECT / "models"
 CLIPS_ROOT = Path(os.environ["FACTORY_CLIPS"]) if os.environ.get("FACTORY_CLIPS") else (
-    Path.home() / "Videos" / "clips" if IS_WINDOWS else Path("/mnt/d/clips"))
+    Path.home() / "Videos" / "clips" if IS_WINDOWS else Path.home() / "clips")
 
 # Path to TwitchDownloaderCLI.exe, from the TWITCH_DOWNLOADER env var. None when unset: chat.py refuses to
 # run the downloader then, so the rest of the pipeline (offline transcription, layouts, render) still works.
