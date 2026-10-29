@@ -10,7 +10,8 @@
     "tauri": "tauri",
     "demo": "tauri dev --config src-tauri/tauri.demo.conf.json",
     "test": "vitest run",
-    "bundle": "tauri build --config src-tauri/tauri.bundle.conf.json"
+    "bundle": "tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.bundle.windows.conf.json",
+    "bundle:linux": "tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.bundle.linux.conf.json"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

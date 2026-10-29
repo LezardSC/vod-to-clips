@@ -1,0 +1,20 @@
+{
+  "bundle": {
+    "targets": [
+      "deb"
+    ],
+    "resources": {
+      "resources/uv": "uv"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "ffmpeg",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-libav",
+          "xdg-utils"
+        ]
+      }
+    }
+  }
+}
