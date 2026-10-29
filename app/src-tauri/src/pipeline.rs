@@ -1350,16 +1350,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn alive(pid_file: &Path) -> bool {
-        let pid = std::fs::read_to_string(pid_file).unwrap();
-        std::process::Command::new("kill")
-            .args(["-0", pid.trim()])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-    }
-
     #[test]
     fn cancel_kills_all_children() {
         for (var, value) in [("FAKE_FACTORY", "sleep"), ("FAKE_CLAUDE", "sleep")] {
@@ -1373,7 +1363,10 @@ mod tests {
             let events = until_rest(&rx);
             assert_eq!(last_phase(&events), Phase::Idle, "{var}");
             #[cfg(unix)]
-            assert!(!alive(&pid_file), "{var}: grandchild still running");
+            assert!(
+                crate::proc::gone(&pid_file),
+                "{var}: grandchild still running"
+            );
             // Nothing runs any more: a new job may start.
             assert!(p.start_job(vod(), None).is_ok());
             p.cancel();

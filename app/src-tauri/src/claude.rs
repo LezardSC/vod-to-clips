@@ -366,15 +366,7 @@ mod tests {
             }]
         );
         #[cfg(unix)]
-        {
-            let pid = std::fs::read_to_string(&pid_file).unwrap();
-            let alive = std::process::Command::new("kill")
-                .args(["-0", pid.trim()])
-                .status()
-                .unwrap()
-                .success();
-            assert!(!alive, "grandchild {pid} still running");
-        }
+        assert!(crate::proc::gone(&pid_file), "grandchild still running");
         let _ = std::fs::remove_file(pid_file);
     }
 }
