@@ -1,5 +1,5 @@
-# Runs the offline test suites on every push and pull request. Windows, like the app's users: the
-# renderer needs the Windows fonts. The layout tests need the private fixtures repo and skip here.
+# Runs the offline test suites on every push and pull request, on Windows and Ubuntu like the
+# app's users. The layout tests need the private fixtures repo and skip here.
 name: tests
 
 on:
@@ -9,13 +9,19 @@ on:
 env:
   YUNET_URL: "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
   YUNET_SHA256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+  # webkit2gtk & co, what Tauri needs to build on Linux.
+  TAURI_LINUX_DEPS: "libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf"
 
 jobs:
   python:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
-        shell: pwsh
+        shell: bash
     steps:
       - uses: actions/checkout@v5
 
@@ -24,27 +30,42 @@ jobs:
           enable-cache: true
 
       - name: Install ffmpeg
-        run: choco install ffmpeg -y --no-progress
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            choco install ffmpeg -y --no-progress
+          else
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
 
       - name: Fetch face detection model
         run: |
-          New-Item -ItemType Directory -Force models | Out-Null
-          $onnx = "models/face_detection_yunet_2023mar.onnx"
-          Invoke-WebRequest $env:YUNET_URL -OutFile $onnx
-          if ((Get-FileHash $onnx -Algorithm SHA256).Hash -ne $env:YUNET_SHA256) { throw "yunet sha256 mismatch" }
+          mkdir -p models
+          curl -sSLo models/face_detection_yunet_2023mar.onnx "$YUNET_URL"
+          echo "$YUNET_SHA256  models/face_detection_yunet_2023mar.onnx" | sha256sum -c
 
       - run: uv sync
 
       - run: uv run pytest -q -m "not realvod and not slow and not gpu"
 
+      # The .deb uses the distribution's ffmpeg: check it renders clips (slow tests included).
+      - if: runner.os == 'Linux'
+        run: uv run pytest -q tests/test_render.py
+
   app:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
-        shell: pwsh
+        shell: bash
         working-directory: app
     steps:
       - uses: actions/checkout@v5
+
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $TAURI_LINUX_DEPS
 
       - uses: actions/setup-node@v5
         with:
