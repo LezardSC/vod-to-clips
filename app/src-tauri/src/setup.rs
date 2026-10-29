@@ -35,14 +35,23 @@ pub struct ToolSpec {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
-    pub ffmpeg: ToolSpec,
+    /// `None` on Linux: ffmpeg comes from the distribution (a dependency of the .deb).
+    pub ffmpeg: Option<ToolSpec>,
     pub twitch_downloader: ToolSpec,
 }
 
 impl Manifest {
-    /// The pinned `tools.toml` built into the app.
+    /// The pinned `tools.toml` built into the app, for this OS.
     pub fn bundled() -> Manifest {
-        toml::from_str(include_str!("../tools.toml")).expect("tools.toml is valid")
+        let os = if cfg!(windows) { "windows" } else { "linux" };
+        Manifest::parse(include_str!("../tools.toml"), os)
+    }
+
+    /// The `[<os>.*]` tables of a manifest.
+    pub fn parse(text: &str, os: &str) -> Manifest {
+        let mut all: std::collections::HashMap<String, Manifest> =
+            toml::from_str(text).expect("tools.toml is valid");
+        all.remove(os).expect("tools.toml has a table for this OS")
     }
 }
 
@@ -61,7 +70,8 @@ impl std::error::Error for SetupError {}
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tools {
     pub uv: PathBuf,
-    pub ffmpeg_dir: PathBuf,
+    /// `None` when ffmpeg comes from the system PATH.
+    pub ffmpeg_dir: Option<PathBuf>,
     pub downloader: PathBuf,
     pub project_dir: PathBuf,
 }
@@ -98,10 +108,13 @@ impl SetupStep {
 
 /// Where everything lives once set up.
 pub fn tools(data_dir: &Path, manifest: &Manifest) -> Tools {
-    let ffmpeg = data_dir.join("tools/ffmpeg").join(&manifest.ffmpeg.exe);
+    let ffmpeg_dir = manifest.ffmpeg.as_ref().map(|spec| {
+        let exe = data_dir.join("tools/ffmpeg").join(&spec.exe);
+        exe.parent().expect("exe has a parent").to_path_buf()
+    });
     Tools {
         uv: data_dir.join("bin").join(UV),
-        ffmpeg_dir: ffmpeg.parent().expect("exe has a parent").to_path_buf(),
+        ffmpeg_dir,
         downloader: data_dir
             .join("tools/twitch_downloader")
             .join(&manifest.twitch_downloader.exe),
@@ -113,6 +126,7 @@ pub fn tools(data_dir: &Path, manifest: &Manifest) -> Tools {
 pub fn missing_steps(data_dir: &Path, manifest: &Manifest, gpu: bool) -> Vec<SetupStep> {
     let mut missing: Vec<SetupStep> = STEPS
         .into_iter()
+        .filter(|&step| step != SetupStep::DownloadFfmpeg || manifest.ffmpeg.is_some())
         .filter(|&step| {
             let marker = std::fs::read_to_string(marker(data_dir, step));
             marker.ok().as_deref() != Some(&stamp(data_dir, manifest, gpu, step))
@@ -133,7 +147,11 @@ fn marker(data_dir: &Path, step: SetupStep) -> PathBuf {
 fn stamp(data_dir: &Path, manifest: &Manifest, gpu: bool, step: SetupStep) -> String {
     match step {
         SetupStep::CopyProject => env!("CARGO_PKG_VERSION").to_owned(),
-        SetupStep::DownloadFfmpeg => manifest.ffmpeg.sha256.to_lowercase(),
+        SetupStep::DownloadFfmpeg => manifest
+            .ffmpeg
+            .as_ref()
+            .map(|spec| spec.sha256.to_lowercase())
+            .unwrap_or_default(),
         SetupStep::DownloadTwitchDownloader => manifest.twitch_downloader.sha256.to_lowercase(),
         SetupStep::SyncPython => {
             let lock = std::fs::read(data_dir.join("project/uv.lock"));
@@ -297,7 +315,11 @@ pub fn run(
         match step {
             SetupStep::CopyProject => copy_project(resources, &tools)?,
             SetupStep::DownloadFfmpeg => {
-                install_tool(data_dir, step, &manifest.ffmpeg, |f| progress(step, f))?
+                let spec = manifest
+                    .ffmpeg
+                    .as_ref()
+                    .expect("only listed with an ffmpeg");
+                install_tool(data_dir, step, spec, |f| progress(step, f))?
             }
             SetupStep::DownloadTwitchDownloader => {
                 install_tool(data_dir, step, &manifest.twitch_downloader, |f| {
@@ -401,8 +423,16 @@ fn unpack(archive: &Path, dest: &Path, spec: &ToolSpec) -> Result<(), SetupError
     let file = File::open(archive).map_err(|e| read_error(archive, e))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|_| bad())?;
     zip.extract(dest).map_err(|_| bad())?;
-    if !dest.join(&spec.exe).is_file() {
+    let exe = dest.join(&spec.exe);
+    if !exe.is_file() {
         return Err(bad());
+    }
+    // Zips made on Windows carry no unix mode.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| write_error(&exe, e))?;
     }
     Ok(())
 }
@@ -593,12 +623,12 @@ mod tests {
             ("/tdl.zip", tdl.clone()),
         ]));
         Manifest {
-            ffmpeg: spec(
+            ffmpeg: Some(spec(
                 "ffmpeg",
                 format!("{url}/ffmpeg.zip"),
                 &ffmpeg,
                 "ff/bin/ffmpeg.exe",
-            ),
+            )),
             twitch_downloader: spec(
                 "TwitchDownloaderCLI",
                 format!("{url}/tdl.zip"),
@@ -608,15 +638,59 @@ mod tests {
         }
     }
 
+    const TOOLS: &str = include_str!("../tools.toml");
+
     #[test]
     fn bundled_manifest_is_pinned() {
-        let m = Manifest::bundled();
-        for t in [&m.ffmpeg, &m.twitch_downloader] {
-            assert!(t.url.starts_with("https://github.com/"), "{}", t.url);
-            assert!(t.url.contains(&t.version), "{}", t.url);
-            assert_eq!(t.sha256.len(), 64);
-            assert!(t.exe.ends_with(".exe"));
+        for os in ["windows", "linux"] {
+            let m = Manifest::parse(TOOLS, os);
+            for t in m.ffmpeg.iter().chain([&m.twitch_downloader]) {
+                assert!(t.url.starts_with("https://github.com/"), "{}", t.url);
+                assert!(t.url.contains(&t.version), "{}", t.url);
+                assert_eq!(t.sha256.len(), 64);
+                assert_eq!(t.exe.ends_with(".exe"), os == "windows", "{}", t.exe);
+            }
         }
+    }
+
+    #[test]
+    fn manifest_has_both_oses() {
+        assert!(Manifest::parse(TOOLS, "windows").ffmpeg.is_some());
+        let linux = Manifest::parse(TOOLS, "linux");
+        assert!(linux.ffmpeg.is_none());
+        assert_eq!(linux.twitch_downloader.exe, "TwitchDownloaderCLI");
+    }
+
+    #[test]
+    fn no_ffmpeg_step_without_ffmpeg() {
+        let data = tempfile::tempdir().unwrap();
+        let mut m = Manifest::parse(TOOLS, "windows");
+        m.ffmpeg = None;
+        assert_eq!(
+            missing_steps(data.path(), &m, false),
+            [
+                SetupStep::CopyProject,
+                SetupStep::DownloadTwitchDownloader,
+                SetupStep::SyncPython
+            ]
+        );
+        assert_eq!(tools(data.path(), &m).ffmpeg_dir, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unpacked_exe_is_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.zip");
+        std::fs::write(&archive, zip_with(&[("tdl", b"tdl")])).unwrap();
+        let dest = dir.path().join("out");
+        unpack(&archive, &dest, &spec("tdl", String::new(), b"", "tdl")).unwrap();
+        let mode = std::fs::metadata(dest.join("tdl"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_ne!(mode & 0o111, 0, "{mode:o}");
     }
 
     #[test]
@@ -637,7 +711,7 @@ mod tests {
     fn missing_steps_all_when_empty_dir() {
         let data = tempfile::tempdir().unwrap();
         assert_eq!(
-            missing_steps(data.path(), &Manifest::bundled(), false),
+            missing_steps(data.path(), &Manifest::parse(TOOLS, "windows"), false),
             [
                 SetupStep::CopyProject,
                 SetupStep::DownloadFfmpeg,
@@ -764,7 +838,7 @@ mod tests {
     fn bundled_tools_download_and_match() {
         let dir = tempfile::tempdir().unwrap();
         let m = Manifest::bundled();
-        for t in [&m.ffmpeg, &m.twitch_downloader] {
+        for t in m.ffmpeg.iter().chain([&m.twitch_downloader]) {
             let dest = dir.path().join(format!("{}.zip", t.name));
             download(&t.url, &dest, &t.sha256, &t.name, |_, _| {}).unwrap();
             let zip = zip::ZipArchive::new(File::open(&dest).unwrap()).unwrap();
@@ -804,7 +878,7 @@ mod tests {
         assert!(project.join("models/face.onnx").exists());
         assert!(!project.join("factory/__pycache__").exists());
         assert_eq!(
-            std::fs::read(tools.ffmpeg_dir.join("ffprobe.exe")).unwrap(),
+            std::fs::read(tools.ffmpeg_dir.as_ref().unwrap().join("ffprobe.exe")).unwrap(),
             b"ffprobe"
         );
         assert_eq!(std::fs::read(&tools.downloader).unwrap(), b"tdl");
