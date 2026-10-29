@@ -203,6 +203,8 @@ impl Config {
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_string_lossy().into_owned()))
         .chain([("UV_NO_SYNC".to_owned(), "1".to_owned())])
+        // The Linux app runs Linux tools even inside WSL: factory must not convert paths.
+        .chain(cfg!(unix).then(|| ("FACTORY_WSL".to_owned(), "0".to_owned())))
         .collect();
         Config {
             claude_bin,
@@ -1509,6 +1511,24 @@ mod tests {
         assert_eq!(
             path[..2],
             [data.join("bin"), tools.ffmpeg_dir.clone().unwrap()]
+        );
+    }
+
+    #[test]
+    fn app_runs_factory_with_native_tools() {
+        let data = PathBuf::from("data");
+        let tools = Tools {
+            uv: data.join("bin/uv"),
+            ffmpeg_dir: None,
+            downloader: data.join("tools/twitch_downloader/TwitchDownloaderCLI"),
+            project_dir: data.join("project"),
+        };
+        let cfg = Config::for_tools(&tools, PathBuf::from("claude"), PathBuf::from("clips"));
+        let wsl = cfg.env.iter().find(|(k, _)| k == "FACTORY_WSL");
+        // Inside WSL too, the Linux app runs Linux tools: factory must not convert paths.
+        assert_eq!(
+            wsl.map(|(_, v)| v.as_str()),
+            if cfg!(unix) { Some("0") } else { None }
         );
     }
 

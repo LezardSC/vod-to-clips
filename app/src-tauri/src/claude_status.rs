@@ -84,15 +84,20 @@ pub fn parse_auth_status(json: &str) -> ClaudeStatus {
     }
 }
 
-/// Login is interactive: the UI runs this in a visible console.
+/// Login is interactive: the UI runs this in a visible console. On Linux the app has no
+/// console, so it goes through Debian/Ubuntu's `x-terminal-emulator` alternative.
 pub fn login_command(claude_bin: &Path) -> (PathBuf, Vec<String>) {
-    (
-        claude_bin.to_path_buf(),
-        vec!["auth".to_owned(), "login".to_owned()],
-    )
+    let login = ["auth".to_owned(), "login".to_owned()];
+    if cfg!(windows) {
+        (claude_bin.to_path_buf(), login.to_vec())
+    } else {
+        let mut args = vec!["-e".to_owned(), claude_bin.to_string_lossy().into_owned()];
+        args.extend(login);
+        (PathBuf::from("x-terminal-emulator"), args)
+    }
 }
 
-/// Opens `claude auth login` in its own console window, without waiting for it.
+/// Opens `claude auth login` in its own console or terminal window, without waiting for it.
 pub fn open_login(claude_bin: &Path) -> std::io::Result<()> {
     let (bin, args) = login_command(claude_bin);
     let mut cmd = Command::new(bin);
@@ -156,6 +161,20 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_runs_in_a_terminal() {
+        assert_eq!(
+            login_command(Path::new("/x/claude")),
+            (
+                PathBuf::from("x-terminal-emulator"),
+                ["-e", "/x/claude", "auth", "login"]
+                    .map(String::from)
+                    .to_vec()
+            )
+        );
     }
 
     #[test]
@@ -238,6 +257,7 @@ exit 2"#,
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn login_command_is_auth_login() {
         let bin = PathBuf::from("claude");
