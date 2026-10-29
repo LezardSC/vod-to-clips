@@ -14,6 +14,21 @@ export function player(src: string): HTMLVideoElement {
   video.preload = "metadata";
   video.setAttribute("controlsList", "nofullscreen nodownload noplaybackrate noremoteplayback");
   video.disablePictureInPicture = true;
+  // Every video with a source opens a media pipeline and an audio stream: a long list of them all
+  // at once stutters on slower machines, so each one gets its source as it nears the screen.
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      observer.disconnect();
+      load(video, src);
+    },
+    { rootMargin: "300px" },
+  );
+  observer.observe(video);
+  return video;
+}
+
+function load(video: HTMLVideoElement, src: string): void {
   // WebKitGTK (Linux) hands media to GStreamer, which only reads http(s) and blob URLs: a file on
   // Tauri's `asset:` scheme there is fetched and played from memory. WebView2 gets http URLs.
   if (/^(https?|blob):/.test(src)) video.src = src;
@@ -22,7 +37,6 @@ export function player(src: string): HTMLVideoElement {
       .then((r) => r.blob())
       .then((blob) => (video.src = URL.createObjectURL(blob)))
       .catch(() => (video.src = src));
-  return video;
 }
 
 /** `[<id>] <request>` per box, then `[note] <note>`: the round format the skill's GUI mode reads. */
