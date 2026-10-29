@@ -13,6 +13,7 @@ export function clipChangeMessage(requests: ChangeRequest[], note: string): stri
 export function releaseVideos(root: ParentNode): void {
   for (const video of root.querySelectorAll("video")) {
     video.pause();
+    if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
     video.removeAttribute("src");
     video.load();
   }
