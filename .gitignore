@@ -11,3 +11,5 @@ dev/
 # Real stream captures (viewers' names): they live in the private vod-to-clips-fixtures repo, never here.
 tests/fixtures/frames/
 vod-to-clips-fixtures/
+# Internal design notes and implementation plans (kept local, not published).
+docs/superpowers/
