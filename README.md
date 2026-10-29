@@ -56,6 +56,13 @@ You don't need to install Python, ffmpeg or anything else yourself.
 2. Install it from the folder you downloaded it to: `sudo apt install ./VOD*_amd64.deb`. This also installs ffmpeg and the video codecs the app needs from your distribution. If you installed it with `dpkg -i` instead and it stopped on missing dependencies, run `sudo apt install -f` to finish.
 3. Start *VOD to Clips* from your applications menu, or run `vod-to-clips` in a terminal. The first launch downloads the rest of the tools, as on Windows.
 
+#### In WSL
+
+The `.deb` also runs in WSL 2 on Windows 11 (Ubuntu 24.04+), through WSLg, which is handy for testing. On Windows, use the Windows version for normal use. Under WSL the app sets itself up:
+
+- It uses the graphics card through WSL's Direct3D driver.
+- **Videos in the app play without sound.** WSLg's sound server (the part of WSL that passes Linux audio to Windows) locks up after a few seconds of playback: Windows stops taking its audio and everything waiting on it gets stuck. With sound on, the app's videos would stop and then the whole window would freeze. This is a WSLg bug with no reliable workaround (restarting WSL only helps for a few seconds), so the app turns preview sound off under WSL. Your clips themselves keep their sound.
+
 ### Windows blocks the installer
 
 The installer isn't code-signed yet. On Windows 11, **Smart App Control** blocks unsigned apps with no "run anyway" button. To install VOD to Clips you have to turn it off: *Windows Security → App & browser control → Smart App Control settings → Off*.
