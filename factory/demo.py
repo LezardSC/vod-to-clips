@@ -10,7 +10,7 @@ from . import config, page
 from .chat import ChatMessage, load_messages
 from .lang import tr
 from .paths import DemoWorkDir, WorkDir
-from .render import _ensure_extract, extract_covers, render_clip
+from .render import ensure_extract, extract_covers, render_clip
 from .schemas import Box, ChatPopup, Layout, Moment, MomentList, Recipe, Span, Zoom, load_json
 
 DEMO_DIR = config.PROJECT / "dev" / "demo"
@@ -52,7 +52,7 @@ def _relative(p: Path | None, root: Path) -> str | None:
 
 def write_demo_json(dest: Path, offset: float | None, items: list[dict], clips: list[str]) -> Path:
     """dest/demo.json: the validation payload with file paths relative to dest (POSIX), plus the rendered clips."""
-    moments = [{**it, **{k: _relative(it[k], dest) for k in page._FILE_FIELDS}} for it in items]
+    moments = [{**it, **{k: _relative(it[k], dest) for k in page.FILE_FIELDS}} for it in items]
     out = dest / "demo.json"
     out.write_text(json.dumps({"offset": offset, "moments": moments, "clips": clips}, ensure_ascii=False, indent=2),
                    encoding="utf-8")
@@ -116,11 +116,11 @@ def snapshot(src: WorkDir, dest: Path = DEMO_DIR,
         recipe = showcase_recipe(m, messages, load_json(Layout, wd.layout(m.id)))
         if recipe:
             wd.recipe(m.id).write_text(recipe.model_dump_json(indent=2), encoding="utf-8")
-            _ensure_extract(wd, m.id, recipe.spans)
+            ensure_extract(wd, m.id, recipe.spans)
             warning = None
             break
 
-    offset, items = page._collect(wd, progress)
+    offset, items = page.collect(wd, progress)
     write_demo_json(dest, offset, items, clips=[])
     return dest, warning
 

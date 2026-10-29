@@ -63,4 +63,5 @@ When you open a VOD you already worked on, the app asks: review the finished cli
 
 - Cache of each VOD: `~/vod-to-clips/work/<VOD name>/`.
 - Tests: `uv run pytest -q`.
+- Subtitles missing over quiet speech (a cartoon under your voice): `uv run python -m factory retranscribe <vod> <start> <end>` transcribes that passage again, louder (times in VOD seconds); then ask for the clip again.
 - Design: `docs/2026-10-21-clip-factory-design.md`.
