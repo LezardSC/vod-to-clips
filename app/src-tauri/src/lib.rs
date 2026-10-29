@@ -7,8 +7,22 @@ pub mod proc;
 pub mod setup;
 pub mod stream;
 
+/// WebKitGTK's DMA-BUF renderer shows a blank window with NVIDIA's driver (and under some
+/// Wayland compositors): turn it off unless the user set the variable themselves.
+pub fn webkit_env(is_set: impl Fn(&str) -> bool) -> Vec<(&'static str, &'static str)> {
+    [("WEBKIT_DISABLE_DMABUF_RENDERER", "1")]
+        .into_iter()
+        .filter(|(key, _)| !is_set(key))
+        .collect()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    for (key, value) in webkit_env(|key| std::env::var_os(key).is_some()) {
+        // SAFETY: no other thread runs yet; Tauri and WebKit start below.
+        unsafe { std::env::set_var(key, value) };
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::AppState::default())
@@ -25,6 +39,25 @@ pub fn run() {
             commands::get_lang,
             commands::set_lang,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                proc::kill_all();
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webkit_dmabuf_renderer_is_off_unless_the_user_chose() {
+        assert_eq!(
+            webkit_env(|_| false),
+            [("WEBKIT_DISABLE_DMABUF_RENDERER", "1")]
+        );
+        assert_eq!(webkit_env(|_| true), []);
+    }
 }

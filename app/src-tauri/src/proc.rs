@@ -24,9 +24,36 @@ pub struct Tree {
     job: win::Job,
 }
 
+/// Process groups of the live `Tree`s. Unix has no job object that dies with the app, so
+/// `kill_all` ends them when the app exits.
+#[cfg(unix)]
+static LIVE: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(unix)]
+fn live_pids() -> Vec<u32> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+#[cfg(unix)]
+fn kill_groups(pids: &[u32]) {
+    for pid in pids {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+/// Kills every live tree. Called when the app exits: on Windows the job objects already
+/// do it, on unix claude, ffmpeg or uv would otherwise keep running headless.
+pub fn kill_all() {
+    #[cfg(unix)]
+    kill_groups(&live_pids());
+}
+
 /// Spawns `cmd` so its whole process tree can be killed: on unix the child leads its own
-/// process group; on Windows it runs in a job object, which also kills the tree when the
-/// `Tree` is dropped (or the app dies).
+/// process group (killed by `kill_all` when the app exits); on Windows it runs in a job
+/// object, which also kills the tree when the `Tree` is dropped (or the app dies).
 pub fn spawn_tree(cmd: &mut Command) -> std::io::Result<(Child, Tree)> {
     #[cfg(unix)]
     {
@@ -49,7 +76,17 @@ pub fn spawn_tree(cmd: &mut Command) -> std::io::Result<(Child, Tree)> {
     #[cfg(unix)]
     {
         let pid = child.id();
+        LIVE.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
         Ok((child, Tree { pid }))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Tree {
+    fn drop(&mut self) {
+        LIVE.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|&pid| pid != self.pid);
     }
 }
 
@@ -60,12 +97,7 @@ impl Tree {
         #[cfg(windows)]
         self.job.terminate();
         #[cfg(unix)]
-        {
-            let _ = Command::new("kill")
-                .args(["-KILL", "--", &format!("-{}", self.pid)])
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
+        kill_groups(&[self.pid]);
     }
 }
 
@@ -136,5 +168,26 @@ mod win {
                 CloseHandle(self.0);
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn live_trees_are_registered_until_dropped() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 30 & wait"]);
+        let (mut child, tree) = spawn_tree(&mut cmd).unwrap();
+        let pid = child.id();
+        assert!(live_pids().contains(&pid));
+        let start = Instant::now();
+        kill_groups(&[pid]);
+        assert!(!child.wait().unwrap().success());
+        assert!(start.elapsed() < Duration::from_secs(10));
+        drop(tree);
+        assert!(!live_pids().contains(&pid));
     }
 }
