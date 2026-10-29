@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::lang::tr;
-use crate::tr_fmt;
 use crate::proc;
+use crate::tr_fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum SetupStep {
@@ -46,7 +46,7 @@ impl Manifest {
     }
 }
 
-/// A French sentence for the user.
+/// A sentence for the user, in the app's language.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetupError(pub String);
 
@@ -313,8 +313,7 @@ pub fn run(
 }
 
 fn copy_project(resources: &Path, tools: &Tools) -> Result<(), SetupError> {
-    let missing =
-        || {
+    let missing = || {
         SetupError(
             tr(
                 "Des fichiers de l'application manquent : réinstalle VOD to Clips.",
@@ -417,11 +416,18 @@ fn sync_python(tools: &Tools, gpu: bool) -> Result<(), SetupError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // In a job object: closing the app while the (multi-GB) sync runs kills it too.
-    let (child, _tree) = proc::spawn_tree(&mut cmd)
-        .map_err(|e| SetupError(tr_fmt!("Impossible de lancer uv : {e}", "Cannot start uv: {e}")))?;
-    let out = child
-        .wait_with_output()
-        .map_err(|e| SetupError(tr_fmt!("Impossible de lancer uv : {e}", "Cannot start uv: {e}")))?;
+    let (child, _tree) = proc::spawn_tree(&mut cmd).map_err(|e| {
+        SetupError(tr_fmt!(
+            "Impossible de lancer uv : {e}",
+            "Cannot start uv: {e}"
+        ))
+    })?;
+    let out = child.wait_with_output().map_err(|e| {
+        SetupError(tr_fmt!(
+            "Impossible de lancer uv : {e}",
+            "Cannot start uv: {e}"
+        ))
+    })?;
     if out.status.success() {
         return Ok(());
     }
@@ -458,11 +464,19 @@ fn remove(path: &Path) -> Result<(), SetupError> {
 }
 
 fn read_error(path: &Path, e: std::io::Error) -> SetupError {
-    SetupError(tr_fmt!("Impossible de lire {} : {e}", "Cannot read {}: {e}", path.display()))
+    SetupError(tr_fmt!(
+        "Impossible de lire {} : {e}",
+        "Cannot read {}: {e}",
+        path.display()
+    ))
 }
 
 fn write_error(path: &Path, e: std::io::Error) -> SetupError {
-    SetupError(tr_fmt!("Impossible d'écrire {} : {e}", "Cannot write {}: {e}", path.display()))
+    SetupError(tr_fmt!(
+        "Impossible d'écrire {} : {e}",
+        "Cannot write {}: {e}",
+        path.display()
+    ))
 }
 
 #[cfg(test)]
@@ -723,10 +737,7 @@ mod tests {
             |_, _| {},
         )
         .unwrap_err();
-        assert_eq!(
-            err.0,
-            "No Internet connection: cannot download ffmpeg."
-        );
+        assert_eq!(err.0, "No Internet connection: cannot download ffmpeg.");
     }
 
     #[test]
