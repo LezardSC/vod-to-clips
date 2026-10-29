@@ -1,5 +1,6 @@
 //! Tauri commands and events: the frontend's only way into the Rust side.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
@@ -55,8 +56,8 @@ pub fn open_claude_login() -> Result<(), String> {
     let bin = claude_status::find_claude().ok_or(claude_missing())?;
     claude_status::open_login(&bin).map_err(|e| {
         tr_fmt!(
-            "Impossible d'ouvrir la connexion : {e}",
-            "Cannot open the sign-in: {e}"
+            "Impossible d'ouvrir la connexion : {e}\nLance « claude auth login » dans un terminal, puis reviens.",
+            "Cannot open the sign-in: {e}\nRun \"claude auth login\" in a terminal, then come back."
         )
     })
 }
@@ -172,11 +173,7 @@ fn pipeline(app: &AppHandle, state: &AppState) -> Result<Arc<Pipeline>, String> 
         "The installation is not finished.",
     ))?;
     let claude_bin = claude_status::find_claude().ok_or(claude_missing())?;
-    let clips_dir = app
-        .path()
-        .video_dir()
-        .map_err(|e| e.to_string())?
-        .join("clips");
+    let clips_dir = clips_dir(app)?;
     let emitter = app.clone();
     let sink: Sink = Arc::new(move |event| emit(&emitter, event));
     let p = Arc::new(Pipeline::new(
@@ -219,4 +216,15 @@ fn emit(app: &AppHandle, event: Event) {
             json!({ "ok": ok, "message": message, "files": files }),
         ),
     };
+}
+
+/// `<Videos>/clips`. Linux systems without XDG user dirs (minimal installs, WSL) have no
+/// Videos folder: `~/Videos` then, which the asset scope also allows.
+fn clips_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let path = app.path();
+    let videos = match path.video_dir() {
+        Ok(dir) => dir,
+        Err(_) => path.home_dir().map_err(|e| e.to_string())?.join("Videos"),
+    };
+    Ok(videos.join("clips"))
 }
