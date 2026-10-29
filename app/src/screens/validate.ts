@@ -1,5 +1,6 @@
 import { t } from "../i18n";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { el, player, roundParts } from "./dom";
 
 export type Moment = {
   id: number;
@@ -32,22 +33,9 @@ export function changeRequests(root: ParentNode): ChangeRequest[] {
     .filter((r) => r.text);
 }
 
-export function selectionMessage(ids: number[]): string {
-  return `keep ${ids.join(", ")}`;
-}
-
 /** One message for every change of the round; the skill's GUI mode applies it and shows the moments again. */
 export function changeMessage(kept: number[], requests: ChangeRequest[], note: string): string {
-  const parts = requests.map((r) => `[${r.id}] ${r.text}`);
-  if (note) parts.push(`[note] ${note}`);
-  return `Changes: ${parts.join("; ")}. Keeping for now: ${kept.length ? kept.join(", ") : "none"}.`;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
+  return `Changes: ${roundParts(requests, note)}. Keeping for now: ${kept.length ? kept.join(", ") : "none"}.`;
 }
 
 function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
@@ -62,13 +50,7 @@ function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
 
   // A moved moment rewrites the same files: the query keeps the WebView from showing the old ones.
   const fresh = `?v=${Date.now()}`;
-  const video = el("video");
-  video.controls = true;
-  video.preload = "metadata";
-  // Fewer buttons in the control bar, so a click on the picture plays instead of hitting one.
-  video.setAttribute("controlsList", "nofullscreen nodownload noplaybackrate noremoteplayback");
-  video.disablePictureInPicture = true;
-  video.src = convertFileSrc(m.preview) + fresh;
+  const video = player(convertFileSrc(m.preview) + fresh);
 
   const media = el("div", "media");
   media.append(video);
