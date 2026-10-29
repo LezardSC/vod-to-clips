@@ -2,7 +2,7 @@
 
 ## Run
 
-In a WSL terminal:
+In a WSL or Linux terminal:
 
 ```bash
 cd ~/vod-to-clips
@@ -29,6 +29,8 @@ Then in Claude Code:
   ```
 
   Without this variable, the VOD is processed without chat (everything else works).
+
+- Under WSL the factory treats the tools as Windows programs (`wslpath`, `explorer.exe`, `c:/...` paths become `/mnt/c/...`). On native Linux it uses Linux tools and paths as they are. The detection can be overridden with `FACTORY_WSL=1` or `FACTORY_WSL=0` (for example under WSL with a Linux TwitchDownloaderCLI and ffmpeg).
 
 ## Steps
 

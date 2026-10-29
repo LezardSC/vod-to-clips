@@ -4,7 +4,7 @@
 
 Turn a Twitch VOD into vertical TikTok / Instagram Reels clips. You pick a VOD, Claude proposes the moments worth clipping, you keep the ones you like, and the app edits them: vertical 1080×1920 framing, subtitles, a hook, zooms on your reactions, chat pop-ups. You get clips ready to post.
 
-It is a Windows app that drives [Claude Code](https://claude.com/claude-code) with your own Claude subscription. Everything else (transcription, video work) runs on your PC.
+It is a Windows and Linux (Ubuntu/Debian) app that drives [Claude Code](https://claude.com/claude-code) with your own Claude subscription. Everything else (transcription, video work) runs on your PC.
 
 > Works for streams in **English or French**. The app itself speaks both.
 
@@ -20,7 +20,7 @@ It is a Windows app that drives [Claude Code](https://claude.com/claude-code) wi
 
 3. **Validate the moments.** For each one you get a video preview, a picture of the vertical framing, the proposed hook and a short summary. Tick the ones to keep, and ask for changes in plain words: "start 3 ten seconds earlier", "on 2 the camera is bottom left".
 
-4. **Get your clips** in `Videos\clips\<date>\`:
+4. **Get your clips** in `Videos/clips/<date>/`:
    - `01_title.mp4`: the clip;
    - `01_title.txt`: a title and description to post with it;
    - `01_title_safezone.png`: a check image showing in red the areas TikTok's buttons and caption cover.
@@ -29,7 +29,8 @@ Clips are 90 seconds at most, with context before the reaction so they make sens
 
 ## Requirements
 
-- **Windows 10 or 11**, 64-bit, with **Smart App Control turned off** for now (see [below](#windows-blocks-the-installer)).
+- **Windows 10 or 11**, 64-bit, with **Smart App Control turned off** for now (see [below](#windows-blocks-the-installer)),
+  or **Ubuntu 24.04+ / Debian 13+**, 64-bit, with a desktop. Other Linux distributions aren't supported yet: [open an issue](https://github.com/LezardSC/vod-to-clips/issues) if you'd like yours.
 - **A Claude subscription**, Pro ($20/month) at least. A long VOD uses a lot of messages: the app shows your Claude usage at the top so you can keep an eye on it.
 - An **NVIDIA GPU** is recommended: transcription is much faster on it. Without one it runs on the CPU.
 - An internet connection on first launch, and a few GB of disk space for the tools and models.
@@ -49,6 +50,12 @@ You don't need to install Python, ffmpeg or anything else yourself.
 
 4. If Claude Code isn't installed, the app tells you how to install it, then asks you to log in with your Claude account.
 
+### Linux
+
+1. Download `VOD to Clips_x.y.z_amd64.deb` from the [latest release](https://github.com/LezardSC/vod-to-clips/releases/latest).
+2. Install it from the folder you downloaded it to: `sudo apt install ./VOD*_amd64.deb`. This also installs ffmpeg and the video codecs the app needs from your distribution.
+3. Start *VOD to Clips* from your applications menu. The first launch downloads the rest of the tools, as on Windows.
+
 ### Windows blocks the installer
 
 The installer isn't code-signed yet. On Windows 11, **Smart App Control** blocks unsigned apps with no "run anyway" button. To install VOD to Clips you have to turn it off: *Windows Security → App & browser control → Smart App Control settings → Off*.
@@ -59,7 +66,7 @@ If you only see the blue SmartScreen window ("Windows protected your PC"), click
 
 ## Language
 
-The app is in English, or in French if Windows is in French. You can switch between VODs with the menu at the top right.
+The app is in English, or in French if your system is in French. You can switch between VODs with the menu at the top right.
 
 The setting is also **the language you stream in**: a new VOD is transcribed in it, and its clips (subtitles, hooks, titles, descriptions) are written in it. A VOD you already prepared keeps the language it was prepared in, so switch before starting a new VOD.
 
@@ -82,11 +89,13 @@ VOD to Clips sends your VOD's transcript, chat messages and screenshots of the v
 
 Uninstall *VOD to Clips* from *Settings → Apps*. To also remove what the app downloaded on first launch, delete `%LOCALAPPDATA%\com.clipfactory.app`. Your clips stay in `Videos\clips` until you delete them.
 
+On Linux: `sudo apt remove vod-to-clips`, then delete `~/.local/share/com.clipfactory.app` for the downloaded tools. Your clips stay in `~/Videos/clips`.
+
 ## For developers
 
 The app is three layers:
 
-- **`app/`**: the Windows app ([Tauri](https://tauri.app): Rust in `app/src-tauri/`, TypeScript screens in `app/src/`). It installs the tools, runs Claude Code and shows the screens.
+- **`app/`**: the desktop app ([Tauri](https://tauri.app): Rust in `app/src-tauri/`, TypeScript screens in `app/src/`). It installs the tools, runs Claude Code and shows the screens.
 - **`.claude/`**: the `/clips` Claude Code skill that runs the whole flow, and the agents that make judgment calls (picking moments, checking the framing, writing the edit, proofreading subtitles). They run on Sonnet.
 - **`factory/`**: a Python package that does all the mechanical work: audio, Whisper transcription, chat alignment, layout detection, previews, rendering. Agents write JSON that `factory/schemas.py` validates; the factory applies it. Agents never touch video directly.
 
@@ -107,7 +116,7 @@ Without the app, you can run the flow straight from Claude Code in the repo: see
 /clips d:/vods/2026-10-21_14-11-18.mp4 https://www.twitch.tv/videos/XXXXXXXXXX --lang fr
 ```
 
-Outside the app, clips go to `~/Videos/clips` on Windows and `~/clips` under WSL; set `FACTORY_CLIPS` to choose another folder.
+Outside the app, clips go to `~/Videos/clips` on Windows and `~/clips` on Linux and WSL; set `FACTORY_CLIPS` to choose another folder.
 
 ### Test without a VOD or Claude
 
@@ -131,9 +140,9 @@ The layout-detection tests need real stream captures, which are kept out of this
 
 ### Build the installer
 
-Push a `v*` tag, or run the `installer` workflow by hand from the Actions tab: it builds the NSIS installer on a Windows runner (fetching `uv.exe` and the face model itself), and a tag also publishes it as a GitHub release. Use it if Smart App Control is on on your PC: it blocks cargo's build scripts (`os error 4551`).
+Push a `v*` tag, or run the `installer` workflow by hand from the Actions tab: it builds the NSIS installer on a Windows runner and the `.deb` on an Ubuntu 24.04 runner (fetching uv and the face model itself), and a tag also publishes both in one GitHub release. Use it if Smart App Control is on on your PC: it blocks cargo's build scripts (`os error 4551`).
 
-To build locally: put a recent `uv.exe` in `app/src-tauri/resources/`, check that `models/` holds the face detection model (`face_detection_yunet_2023mar.onnx`), then run `npm install` and `npm run bundle` in `app/`. The installer lands in `app/src-tauri/target/release/bundle/nsis/`. `tauri.bundle.conf.json` is only used by `npm run bundle` (it adds `factory/`, `models/`, `.claude/`, `pyproject.toml`, `uv.lock`, `.python-version` and `uv.exe` as resources), so `cargo test` and `tauri dev` don't need `uv.exe`.
+To build locally: put a recent `uv.exe` in `app/src-tauri/resources/`, check that `models/` holds the face detection model (`face_detection_yunet_2023mar.onnx`), then run `npm install` and `npm run bundle` in `app/`. The installer lands in `app/src-tauri/target/release/bundle/nsis/`. On Linux, put the `uv` binary in `app/src-tauri/resources/` instead, install Tauri's [Linux build dependencies](https://tauri.app/start/prerequisites/#linux) and run `npm run bundle:linux`: the `.deb` lands in `bundle/deb/`. The bundle configs are only used by these scripts: `tauri.bundle.conf.json` adds `factory/`, `models/`, `.claude/`, `pyproject.toml`, `uv.lock` and `.python-version` as resources, `tauri.bundle.windows.conf.json` / `tauri.bundle.linux.conf.json` add uv and the installer format. So `cargo test` and `tauri dev` don't need uv.
 
 ### Adding a language
 
