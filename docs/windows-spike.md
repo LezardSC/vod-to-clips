@@ -1,6 +1,6 @@
 # Native Windows spike (GUI plan, Phase 1 Task 4)
 
-> **Historical record.** Since 2026-10-25 the project is English-first: English is the default language, French is a setting, and the internal protocol strings quoted here changed (`garde` → `keep`, `Changements :` → `Changes:`, `Rendu terminé:` / `Rendu échoué:` → `Render done:` / `Render failed:`, `Dossier de travail :` → `Work dir:`). French strings below are the values at the time. See `docs/superpowers/specs/2026-10-25-english-first-design.md`.
+> **Historical record.** Since 2026-10-25 the project is English-first: English is the default language, French is a setting, and the internal protocol strings quoted here changed (`garde` → `keep`, `Changements :` → `Changes:`, `Rendu terminé:` / `Rendu échoué:` → `Render done:` / `Render failed:`, `Dossier de travail :` → `Work dir:`). French strings below are the values at the time.
 
 Run on 2026-10-23, Windows 11 Home, PowerShell + Git Bash, NVIDIA GPU with `--extra cuda`, Claude Code 2.1.309 (Pro plan).
 Test VOD: `2026-10-22_21-01-35.mp4` (122 min), plus a 20 min cut of it (`-ss 1800 -t 1200 -c copy`) for the full `/clips` run.

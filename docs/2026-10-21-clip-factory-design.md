@@ -2,7 +2,7 @@
 
 Date: 2026-10-21
 Status: approved by the streamer (2026-10-21)
-Language note *(updated 2026-10-26, open-source work)*: the streamer speaks French or English, set by the language setting (`FACTORY_LANG` / `--lang en|fr`, English by default); `prepare` records it per VOD and all clip content (subtitles, hooks, titles, descriptions) is in that recorded language. This doc was first written for a French streamer, so its examples are French. Specs, plans and agent instructions are written in English. The tool's own messages are in English by default and in French when the language setting is French (`FACTORY_LANG=fr`, `/clips … --lang fr`; see `docs/superpowers/specs/2026-10-25-english-first-design.md`).
+Language note *(updated 2026-10-26, open-source work)*: the streamer speaks French or English, set by the language setting (`FACTORY_LANG` / `--lang en|fr`, English by default); `prepare` records it per VOD and all clip content (subtitles, hooks, titles, descriptions) is in that recorded language. This doc was first written for a French streamer, so its examples are French. Specs, plans and agent instructions are written in English. The tool's own messages are in English by default and in French when the language setting is French (`FACTORY_LANG=fr`, `/clips … --lang fr`).
 
 ## 1. Intent
 
@@ -178,7 +178,7 @@ Per clip, a JSON recipe:
 - Export 1080×1920, H.264 + AAC, TikTok/Reels-friendly.
 - **Check**: for each rendered clip, a still with the TikTok safe-zone overlay is produced for quick review.
 
-### Step 9 — Clip review *(2026-10-27, spec: `docs/superpowers/specs/2026-10-27-clip-review-design.md`)*
+### Step 9 — Clip review *(2026-10-27)*
 
 After the render the streamer watches the real clips and sends per-clip corrections in plain words, as many rounds as needed (skill step 8, entered by a `Clip changes:` message or a correction in the terminal).
 
