@@ -1,10 +1,25 @@
 """Project-wide constants (global constraints: docs/2026-10-21-clip-factory-design.md)."""
 
 import os
+import platform
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 IS_WINDOWS = sys.platform == "win32"  # read at call time (config.IS_WINDOWS) so tests can patch it
+
+
+def detect_wsl(environ: Mapping[str, str], release: str, platform: str) -> bool:
+    """Linux under WSL, where the tools are Windows programs. FACTORY_WSL=0/1 overrides the detection
+    (the Linux app sets 0: it runs Linux tools even inside WSL)."""
+    if platform == "win32":
+        return False
+    if environ.get("FACTORY_WSL") in ("0", "1"):
+        return environ["FACTORY_WSL"] == "1"
+    return "WSL_DISTRO_NAME" in environ or "microsoft" in release.lower()
+
+
+IS_WSL = detect_wsl(os.environ, platform.uname().release, sys.platform)  # read at call time, like IS_WINDOWS
 
 PROJECT = Path(__file__).resolve().parent.parent
 # FACTORY_HOME: parent of the per-VOD work cache; models stay bundled with the project.

@@ -15,17 +15,17 @@ _WIN_DRIVE = re.compile(r"^([A-Za-z]):[\\/](.*)$")
 
 
 def local_path(p: str) -> Path:
-    """A user-typed path as a Path; Windows drive letters become /mnt/<d>/ except on native Windows."""
+    """A user-typed path as a Path; Windows drive letters become /mnt/<d>/ under WSL."""
     s = p.strip().strip("'\"")
     m = _WIN_DRIVE.match(s)
-    if m and not config.IS_WINDOWS:
+    if m and config.IS_WSL:
         return Path("/mnt") / m.group(1).lower() / m.group(2).replace("\\", "/")
     return Path(s)
 
 
 def native_path(p: Path) -> str:
-    """The path as Windows programs expect it (identity on Windows, wslpath -w under WSL)."""
-    if config.IS_WINDOWS:
+    """The path as the tools expect it: Windows programs under WSL (wslpath -w), identity elsewhere."""
+    if not config.IS_WSL:
         return str(p)
     return subprocess.run(["wslpath", "-w", str(p)], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -34,9 +34,12 @@ def open_path(p: Path) -> None:
     """Open a file or folder with the desktop's default handler."""
     if config.IS_WINDOWS:
         os.startfile(p)  # type: ignore[attr-defined]
-    else:
+    elif config.IS_WSL:
         # explorer.exe returns a non-zero exit code even on success.
         subprocess.run(["explorer.exe", native_path(p)], check=False)
+    else:
+        # Popen: some handlers only return once the viewer is closed.
+        subprocess.Popen(["xdg-open", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def write_atomic(path: Path, text: str) -> None:

@@ -238,6 +238,7 @@ def test_demo_paths_are_converted_like_the_vod(monkeypatch):
     from factory.cli import build_parser
 
     monkeypatch.setattr(config, "IS_WINDOWS", False)
+    monkeypatch.setattr(config, "IS_WSL", True)
     args = build_parser().parse_args(["demo-snapshot", "v.mp4", "--dest", r"C:\demo"])
     assert args.dest == Path("/mnt/c/demo")
     assert build_parser().parse_args(["demo-render", "--dir", "D:/demo"]).dir == Path("/mnt/d/demo")
