@@ -1,6 +1,8 @@
-# Builds the Windows NSIS installer (`npm run bundle`) on a GitHub runner, so local Smart App
-# Control never has to run cargo's unsigned build scripts. The installer is uploaded as a run
-# artifact, and on a v* tag also attached to a new GitHub Release. uv.exe and the face model are gitignored, so they are fetched here, pinned by sha256.
+# Builds the Windows NSIS installer (`npm run bundle`) and the Linux .deb (`npm run bundle:linux`,
+# Ubuntu 24.04+/Debian 13+) on GitHub runners, so local Smart App Control never has to run
+# cargo's unsigned build scripts. Both are uploaded as run artifacts, and on a v* tag attached to
+# one new GitHub Release. uv and the face model are gitignored, so they are fetched here, pinned
+# by sha256.
 name: installer
 
 on:
@@ -11,14 +13,13 @@ on:
 env:
   UV_VERSION: "0.13.5"
   UV_SHA256: "a38b8d1902b7cfbc76b423ba1bb456f623f42064cdc72628b6075b89afd1019a"
+  UV_LINUX_SHA256: "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
   YUNET_URL: "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
   YUNET_SHA256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
 
 jobs:
-  bundle:
+  windows:
     runs-on: windows-latest
-    permissions:
-      contents: write
     defaults:
       run:
         shell: pwsh
@@ -62,22 +63,85 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: vod-to-clips-installer
+          name: vod-to-clips-windows
           path: app/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
 
-      # A v* tag also publishes a GitHub Release with the installer attached; manual runs don't.
-      # Its notes are the description of the version-branch PR that brought the tagged commit into
-      # main (minus the Claude Code footer), followed by GitHub's generated list of merged PRs.
-      # bash, not pwsh, so the UTF-8 description (French accents) reaches the file unchanged.
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+  linux:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
         shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Fetch uv
+        run: |
+          tgz="$RUNNER_TEMP/uv.tar.gz"
+          curl -sSLo "$tgz" "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$UV_LINUX_SHA256  $tgz" | sha256sum -c
+          tar xzf "$tgz" -C "$RUNNER_TEMP"
+          mkdir -p src-tauri/resources
+          install -m 755 "$RUNNER_TEMP/uv-x86_64-unknown-linux-gnu/uv" src-tauri/resources/uv
+
+      - name: Fetch face detection model
+        run: |
+          mkdir -p ../models
+          curl -sSLo ../models/face_detection_yunet_2023mar.onnx "$YUNET_URL"
+          echo "$YUNET_SHA256  ../models/face_detection_yunet_2023mar.onnx" | sha256sum -c
+
+      - run: npm ci
+
+      - run: npm test
+
+      - run: npm run bundle:linux
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vod-to-clips-linux
+          path: app/src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+
+  # A v* tag also publishes a GitHub Release with both installers attached; manual runs don't.
+  # Its notes are the description of the version-branch PR that brought the tagged commit into
+  # main (minus the Claude Code footer), followed by GitHub's generated list of merged PRs.
+  release:
+    needs: [windows, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
             --jq '[.[] | select(.base.ref == "main")][0].body // "" | sub("(?s)[[:space:]]*[^[:space:]]+ Generated with .Claude Code.*"; "")' \
             > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" src-tauri/target/release/bundle/nsis/*.exe \
+          gh release create "$GITHUB_REF_NAME" dist/*.exe dist/*.deb \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
