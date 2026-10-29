@@ -1,6 +1,6 @@
 [package]
 name = "vod-to-clips"
-version = "0.2.0"
+version = "0.2.1"
 description = "VOD to Clips"
 edition = "2024"
 
