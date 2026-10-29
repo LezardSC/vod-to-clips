@@ -45,3 +45,15 @@ def test_bundled_fonts_exist():
         assert font.is_file(), font
     # libass finds the subtitle font by the family name the ASS header gives.
     assert ImageFont.truetype(str(config.SUB_FONT), 10).getname()[0] == config.SUB_FONT_NAME
+
+
+@pytest.mark.parametrize("environ, release, platform, expected", [
+    ({}, "6.6.87.2-microsoft-standard-WSL2", "linux", True),
+    ({"WSL_DISTRO_NAME": "Ubuntu"}, "6.8.0-45-generic", "linux", True),
+    ({}, "6.8.0-45-generic", "linux", False),
+    ({"FACTORY_WSL": "0"}, "6.6.87.2-microsoft-standard-WSL2", "linux", False),
+    ({"FACTORY_WSL": "1"}, "6.8.0-45-generic", "linux", True),
+    ({}, "10", "win32", False),
+])
+def test_detect_wsl(environ, release, platform, expected):
+    assert config.detect_wsl(environ, release, platform) is expected

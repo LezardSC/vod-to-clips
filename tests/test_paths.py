@@ -14,6 +14,7 @@ from factory.schemas import SchemaError
 )
 def test_local_path(raw, monkeypatch):
     monkeypatch.setattr(config, "IS_WINDOWS", False)
+    monkeypatch.setattr(config, "IS_WSL", True)
     assert local_path(raw) == Path("/mnt/d/vods/a.mp4")
 
 
@@ -106,8 +107,9 @@ def test_legacy_workdir_without_fingerprint_is_adopted(tmp_path):
     assert WorkDir(a, root=root).dir == root / "vod"
 
 
-def test_local_path_converts_drive_off_windows(monkeypatch):
+def test_local_path_converts_drive_under_wsl(monkeypatch):
     monkeypatch.setattr(config, "IS_WINDOWS", False)
+    monkeypatch.setattr(config, "IS_WSL", True)
     assert local_path("d:/vods/a.mp4") == Path("/mnt/d/vods/a.mp4")
 
 
@@ -134,9 +136,10 @@ def test_open_path_uses_startfile_on_windows(monkeypatch):
     assert opened == [Path("C:/x/index.html")]
 
 
-def test_open_path_uses_explorer_off_windows(monkeypatch):
+def test_open_path_uses_explorer_under_wsl(monkeypatch):
     calls = []
     monkeypatch.setattr(config, "IS_WINDOWS", False)
+    monkeypatch.setattr(config, "IS_WSL", True)
     monkeypatch.setattr("factory.paths.native_path", lambda p: "D:\\clips\\index.html")
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)))
     open_path(Path("/mnt/d/clips/index.html"))
@@ -197,3 +200,29 @@ def test_state_is_written_without_a_temporary_file_left(tmp_path):
     wd = WorkDir(Path("/x/2026-10-20_a.mp4"), root=tmp_path)
     wd.mark_done("probe")
     assert [p.name for p in wd.dir.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_local_path_keeps_drive_like_text_on_linux(monkeypatch):
+    monkeypatch.setattr(config, "IS_WINDOWS", False)
+    monkeypatch.setattr(config, "IS_WSL", False)
+    assert local_path("d:/vods/a.mp4") == Path("d:/vods/a.mp4")
+
+
+def test_native_path_is_plain_str_on_linux(monkeypatch):
+    monkeypatch.setattr(config, "IS_WINDOWS", False)
+    monkeypatch.setattr(config, "IS_WSL", False)
+
+    def no_wslpath(*a, **k):
+        raise AssertionError("wslpath must not run on native Linux")
+
+    monkeypatch.setattr(subprocess, "run", no_wslpath)
+    assert native_path(Path("/home/u/clips/a.mp4")) == str(Path("/home/u/clips/a.mp4"))
+
+
+def test_open_path_uses_xdg_open_on_linux(monkeypatch):
+    calls = []
+    monkeypatch.setattr(config, "IS_WINDOWS", False)
+    monkeypatch.setattr(config, "IS_WSL", False)
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: calls.append(cmd))
+    open_path(Path("/home/u/clips/index.html"))
+    assert calls == [["xdg-open", str(Path("/home/u/clips/index.html"))]]
