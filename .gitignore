@@ -8,3 +8,6 @@ __pycache__/
 .claude/worktrees/
 app/src-tauri/resources/
 dev/
+# Real stream captures (viewers' names): they live in the private vod-to-clips-fixtures repo, never here.
+tests/fixtures/frames/
+vod-to-clips-fixtures/
