@@ -9,11 +9,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 use crate::lang::tr;
-use crate::tr_fmt;
 use crate::proc;
 use crate::stream::{UiEvent, parse_line};
+use crate::tr_fmt;
 
-/// Tools the `/clips --gui` session may use without asking (checked in the Task 5 run).
+/// Tools the `/clips --gui` session may use without asking.
 const ALLOWED_TOOLS: [&str; 8] = [
     "Bash(uv run python -m factory:*)",
     // Claude Code falls back to PowerShell on Windows without Git for Windows.
@@ -46,7 +46,14 @@ pub enum RunError {
 impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RunError::Spawn(e) => write!(f, "{}", tr_fmt!("Impossible de lancer Claude Code : {e}", "Cannot start Claude Code: {e}")),
+            RunError::Spawn(e) => write!(
+                f,
+                "{}",
+                tr_fmt!(
+                    "Impossible de lancer Claude Code : {e}",
+                    "Cannot start Claude Code: {e}"
+                )
+            ),
         }
     }
 }
@@ -284,7 +291,8 @@ mod tests {
                 UiEvent::Step(Step::Layouts),
                 UiEvent::Step(Step::Layouts),
                 UiEvent::Say(
-                    "The layout-checker is running, I'll tell you more as soon as it's done.".into()
+                    "The layout-checker is running, I'll tell you more as soon as it's done."
+                        .into()
                 ),
                 UiEvent::Session("sess-1".into()),
                 UiEvent::Step(Step::Validate),

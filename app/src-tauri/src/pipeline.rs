@@ -17,9 +17,8 @@ use crate::lang::{self, Lang, tr};
 use crate::proc;
 use crate::setup::Tools;
 use crate::stream::{Step, UiEvent};
+use crate::tr_fmt;
 
-/// Where the conversation's session id is kept, inside the VOD's work cache.
-const SESSION_FILE: &str = "gui_session.json";
 /// Same sentence as the validation page's empty state.
 fn no_moments() -> &'static str {
     tr(
@@ -51,7 +50,7 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Failure {
     pub reason: FailReason,
-    /// One French sentence for the streamer.
+    /// One sentence for the streamer, in the app's language.
     pub message: String,
     /// The raw error (claude's text, a stderr tail), for a "Details" toggle.
     pub detail: Option<String>,
@@ -562,7 +561,7 @@ impl Inner {
             vod: vod.clone(),
             twitch: twitch.clone(),
             work_dir: work_dir.clone(),
-            session: load_session(&work_dir),
+            session: None,
             moments_shown: false,
             start: None,
             clips_shown: false,
@@ -587,12 +586,10 @@ impl Inner {
         let moments = earlier["moments"].as_u64().unwrap_or(0) as u32;
         let clips = earlier["clips"].as_array().map_or(0, |c| c.len()) as u32;
         if moments > 0 || clips > 0 {
-            // The user picks where to resume; the stored session is used on the first message.
+            // The user picks where to resume; the first message then opens a session.
             self.emit(Event::Resume { moments, clips });
             return Ok(Outcome::rest(Phase::Choosing));
         }
-        // Nothing to resume: a stored session would only remember an unfinished selection.
-        self.lock().job.as_mut().expect("job").session = None;
         self.set_phase(Phase::Selecting);
         self.converse(
             start_prompt(&vod, twitch.as_deref(), self.lang(), None),
@@ -603,9 +600,8 @@ impl Inner {
     /// Acts on the choice made after `Event::Resume`.
     fn resume(&self, start: Start) -> Result<Outcome, Failure> {
         self.lock().job.as_mut().expect("job").start = Some(start);
-        // A stored session may come from an older app whose skill has no clip review: the first
-        // message starts a new one at the chosen step (`bootstrap`).
-        let job = self.forget_session();
+        // No session yet: the first message starts one at the chosen step (`bootstrap`).
+        let job = self.job();
         match start {
             Start::Clips => {
                 self.emit(Event::Phase {
@@ -763,11 +759,8 @@ impl Inner {
                     Shown::Outcome(outcome) => return Ok(outcome),
                     _ if self.cancelled() => return Ok(Outcome::rest(Phase::Idle)),
                     Shown::Unavailable(_) if rendered => {
-                        let message = if self.lang() == Lang::En {
-                            format!("{} clip(s) ready.", files.len())
-                        } else {
-                            format!("{} clip(s) prêt(s).", files.len())
-                        };
+                        let n = files.len();
+                        let message = tr_fmt!("{n} clip(s) prêt(s).", "{n} clip(s) ready.");
                         return Ok(Outcome::done(message, files));
                     }
                     Shown::Unavailable(stderr) => {
@@ -819,19 +812,11 @@ impl Inner {
         if files.is_empty() {
             return Err(failure);
         }
-        let message = if self.lang() == Lang::En {
-            format!(
-                "{} clip(s) ready, but Claude stopped before the end. {}",
-                files.len(),
-                failure.message
-            )
-        } else {
-            format!(
-                "{} clip(s) prêt(s), mais Claude s'est arrêté avant la fin. {}",
-                files.len(),
-                failure.message
-            )
-        };
+        let (n, why) = (files.len(), &failure.message);
+        let message = tr_fmt!(
+            "{n} clip(s) prêt(s), mais Claude s'est arrêté avant la fin. {why}",
+            "{n} clip(s) ready, but Claude stopped before the end. {why}"
+        );
         Ok(Outcome::done(message, files))
     }
 
@@ -937,7 +922,7 @@ impl Inner {
             match event {
                 UiEvent::Session(id) => {
                     turn.session = true;
-                    self.save_session(id);
+                    self.set_session(id);
                 }
                 UiEvent::Say(text) => {
                     turn.said = Some(text.clone());
@@ -981,23 +966,20 @@ impl Inner {
         st.child = Some(child);
     }
 
-    /// Drops the stored session id and returns the job.
+    /// Drops the session id and returns the job.
     fn forget_session(&self) -> Job {
         let mut st = self.lock();
         let job = st.job.as_mut().expect("a job is running");
         job.session = None;
-        let _ = std::fs::remove_file(job.work_dir.join(SESSION_FILE));
         job.clone()
     }
 
-    fn save_session(&self, id: String) {
+    fn set_session(&self, id: String) {
         let mut st = self.lock();
         let Some(job) = st.job.as_mut() else { return };
         if job.session.as_deref() == Some(id.as_str()) {
             return;
         }
-        let json = serde_json::json!({ "session_id": id });
-        let _ = std::fs::write(job.work_dir.join(SESSION_FILE), json.to_string());
         job.session = Some(id);
     }
 
@@ -1065,12 +1047,6 @@ fn start_prompt(vod: &str, twitch: Option<&str>, lang: Lang, start: Option<Start
         Some(link) => format!("/clips \"{vod}\" {link}{flags}"),
         None => format!("/clips \"{vod}\"{flags}"),
     }
-}
-
-fn load_session(work_dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(work_dir.join(SESSION_FILE)).ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    v["session_id"].as_str().map(String::from)
 }
 
 fn tail(s: &str) -> &str {
@@ -1266,6 +1242,11 @@ mod tests {
             .collect()
     }
 
+    /// The session id the running job holds.
+    fn session(p: &Pipeline) -> Option<String> {
+        p.inner.lock().job.as_ref().and_then(|j| j.session.clone())
+    }
+
     fn last_phase(events: &[Event]) -> Phase {
         phases(events).pop().unwrap()
     }
@@ -1311,9 +1292,7 @@ mod tests {
             "There are 4 moments to validate. Which ones to keep?".into()
         )));
         assert_eq!(last_phase(&events), Phase::Validating);
-        // The session is kept with the VOD's work cache.
-        let saved = std::fs::read_to_string(env.work().join("gui_session.json")).unwrap();
-        assert!(saved.contains("sess-1"), "{saved}");
+        assert_eq!(session(&p), Some("sess-1".into()));
     }
 
     #[test]
@@ -1422,11 +1401,7 @@ mod tests {
             1,
             "no claude call before a message"
         );
-        assert_eq!(
-            load_session(&env.work()),
-            None,
-            "the stored session is forgotten"
-        );
+        assert_eq!(session(&p), None, "no session before a message");
         p.confirm_selection(vec![1, 3]).unwrap();
         until_rest(&rx);
         // The stored session may predate the skill's review step: a new one picks the VOD up.
@@ -1661,7 +1636,7 @@ mod tests {
                 "keep 1|sess-1".to_owned(),
             ]
         );
-        assert_eq!(load_session(&env.work()), Some("sess-1".into()));
+        assert_eq!(session(&p), Some("sess-1".into()));
     }
 
     #[test]
@@ -1744,7 +1719,7 @@ mod tests {
             ]
         );
         assert_eq!(last_phase(&events), Phase::Validating);
-        assert_eq!(load_session(&env.work()), Some("sess-1".into()));
+        assert_eq!(session(&p), Some("sess-1".into()));
     }
 
     #[test]
@@ -1936,12 +1911,10 @@ mod tests {
     }
 
     #[test]
-    fn review_round_bootstraps_clips_even_with_a_stored_session() {
+    fn review_round_bootstraps_clips() {
         let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
         let mut env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
         env.set_clips(ONE_CLIP);
-        // Saved by an older app: its conversation knows a skill without the clip review.
-        std::fs::write(env.work().join(SESSION_FILE), r#"{"session_id":"old"}"#).unwrap();
         let (p, rx) = choosing(&env);
         p.resume_job(Start::Clips).unwrap();
         until_rest(&rx);
