@@ -1,12 +1,11 @@
 import errno
 import json
 import os
-import shutil
 from pathlib import Path
 
 import pytest
 
-from conftest import moment_dict, recipe_dict
+from conftest import recipe_dict
 from factory import config, output
 from factory.output import OutputError, load_rendered, publish, retire
 from factory.paths import WorkDir
@@ -139,3 +138,25 @@ def test_publish_across_drives(wd, tmp_path, monkeypatch):
     assert (wd.output_dir / "previous" / "01_le-titre-test.v1.mp4").read_bytes() == b"one"
     assert not list(wd.output_dir.glob(".*partial*"))
     assert not (tmp_path / "clip.mp4").exists()
+
+
+def test_unreadable_record_is_rebuilt(wd, tmp_path):
+    wd.recipe(1).write_text(_recipe().model_dump_json(), encoding="utf-8")
+    _pub(wd, tmp_path, b"x")
+    wd.rendered.write_text("{", encoding="utf-8")  # cut short by a crash
+    assert list(load_rendered(wd).clips) == [1]
+
+
+def test_failed_publish_leaves_no_half_published_clip(wd, tmp_path, monkeypatch):
+    real = os.replace
+
+    def mp4_locked(src, dst):
+        if Path(dst).suffix == ".mp4" and "previous" not in Path(dst).parts:
+            raise PermissionError("in use")
+        real(src, dst)
+
+    monkeypatch.setattr(output.os, "replace", mp4_locked)
+    with pytest.raises(OutputError):
+        _pub(wd, tmp_path, b"x")
+    assert not list(wd.output_dir.glob("*.mp4")) and not list(wd.output_dir.glob(".*partial*"))
+    assert load_rendered(wd).clips == {}

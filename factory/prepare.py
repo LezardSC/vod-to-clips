@@ -137,7 +137,7 @@ def _find_offset(r: _Run, vod_id: str) -> dict:
         chat.download_audio(vod_id, r.wd.twitch_audio)
         res = align.find_offset(r.wd.audio_mix, r.wd.twitch_audio)
         return {**asdict(res), "manual": False}
-    except chat.ChatUnavailable as e:
+    except (chat.ChatUnavailable, media.FfmpegError) as e:  # no usable Twitch audio: the VOD goes on without chat
         return {"offset": None, "ok": False, "error": str(e)}
 
 

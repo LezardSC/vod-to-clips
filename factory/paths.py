@@ -39,6 +39,13 @@ def open_path(p: Path) -> None:
         subprocess.run(["explorer.exe", native_path(p)], check=False)
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """Write `text` (UTF-8) through a temporary file: a crash or a kill never leaves `path` half written."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def vod_date(vod: Path) -> str:
     m = re.match(r"(\d{4}-\d{2}-\d{2})", vod.name)
     if m:
@@ -160,10 +167,16 @@ class WorkDir:
         return config.CLIPS_ROOT / vod_date(self.vod)
 
     def _load_state(self) -> dict:
-        return json.loads(self.state.read_text(encoding="utf-8")) if self.state.exists() else {}
+        if not self.state.exists():
+            return {}
+        try:
+            return json.loads(self.state.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise SchemaError(tr(f"{self.state} illisible ({e}) : le supprimer refait toutes les étapes de `prepare`",
+                                 f"{self.state} is unreadable ({e}): deleting it redoes every `prepare` step")) from e
 
     def _save_state(self, st: dict) -> None:
-        self.state.write_text(json.dumps(st, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_atomic(self.state, json.dumps(st, indent=2, ensure_ascii=False))
 
     def is_done(self, step: str) -> bool:
         return self._load_state().get(step, {}).get("done", False)

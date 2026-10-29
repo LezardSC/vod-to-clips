@@ -10,6 +10,7 @@ from .media import ffmpeg
 
 ENV_RATE = 100  # envelope samples per second
 MIN_CONFIDENCE = 1.5
+MAX_CONFIDENCE = 1000.0  # no second peak at all: a finite stand-in for infinity, which JSON cannot hold
 
 
 @dataclass
@@ -43,6 +44,6 @@ def find_offset(local_wav: Path, twitch_audio: Path) -> AlignResult:
     guard = 2 * ENV_RATE
     rest = np.concatenate([corr[: max(0, k - guard)], corr[k + guard + 1:]])
     second = float(rest.max()) if rest.size else 0.0
-    confidence = float(peak / second) if second > 0 else float("inf")
+    confidence = min(float(peak / second), MAX_CONFIDENCE) if second > 0 else MAX_CONFIDENCE
     lag = k - (len(loc) - 1)
     return AlignResult(offset=lag / ENV_RATE, confidence=confidence, ok=confidence >= MIN_CONFIDENCE)
