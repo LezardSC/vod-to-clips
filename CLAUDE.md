@@ -5,7 +5,8 @@ VOD to Clips, for French- or English-speaking Twitch streamers: `/clips <VOD> [T
 - Spec: `docs/2026-10-21-clip-factory-design.md` — read it before changing behavior.
 - Orchestration: `.claude/skills/clips/SKILL.md`; judgment agents (Sonnet): `.claude/agents/clip-selector.md`, `layout-checker.md`, `clip-editor.md`.
 - Mechanical work: Python package `factory/` (`uv run python -m factory <prepare|layouts|page|extract|render|check|clips|retire|retitle|cliptime|diff|prune-subs> ...`). Agents write JSON validated by `factory/schemas.py`; scripts apply it.
-- Per-VOD cache: `work/<vod-stem>/`. Output: `~/Videos/clips/<date>/` on Windows, `~/clips/<date>/` under WSL (`FACTORY_CLIPS` overrides).
+- Per-VOD cache: `work/<vod-stem>/`. Output: `~/Videos/clips/<date>/` on Windows, `~/clips/<date>/` on Linux and WSL (`FACTORY_CLIPS` overrides).
+- Platforms: the app ships for Windows (NSIS) and Ubuntu 24.04+/Debian 13+ (`.deb`, ffmpeg from apt). `config.IS_WSL` (`FACTORY_WSL` overrides; the Linux app sets 0) decides whether tools are Windows programs. Fonts are bundled in `factory/fonts/` (OFL: Anton, Liberation Sans), the same on every OS.
 - Language: `FACTORY_LANG` / `--lang en|fr` (default en) is the user's language and the stream's; `prepare` records it per VOD (`WorkDir.language()`, French for older work dirs) and later steps use the recorded one.
 - Test environment (no Claude, no VOD): `uv run python -m factory demo-snapshot <vod>` once, then `npm run demo` in `app/` (screens, dev bar) and `uv run python -m factory demo-render [--ids N] [--open]` (re-render clips into `dev/demo/out/`).
 - Tests: `uv run pytest -q` (`-m "not realvod"` offline; `slow` loads Whisper / renders video). Layout tests need the private `vod-to-clips-fixtures` repo (real stream captures) cloned next to the project or at `VOD_TO_CLIPS_FIXTURES`; they skip without it. Never commit real viewer names, chat messages or stream captures.

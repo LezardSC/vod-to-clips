@@ -4,7 +4,7 @@
 
 Transforme une VOD Twitch en clips verticaux pour TikTok / Instagram Reels. Tu choisis une VOD, Claude propose les moments qui valent un clip, tu gardes ceux qui te plaisent, et l'appli les monte : cadrage vertical 1080×1920, sous-titres, une accroche, des zooms sur tes réactions, des messages du chat en pop-up. Tu récupères des clips prêts à poster.
 
-C'est une appli Windows qui pilote [Claude Code](https://claude.com/claude-code) avec ton propre abonnement Claude. Tout le reste (transcription, travail sur la vidéo) tourne sur ton PC.
+C'est une appli Windows et Linux (Ubuntu/Debian) qui pilote [Claude Code](https://claude.com/claude-code) avec ton propre abonnement Claude. Tout le reste (transcription, travail sur la vidéo) tourne sur ton PC.
 
 > Marche pour les streams en **français ou en anglais**. L'appli parle les deux.
 
@@ -20,7 +20,7 @@ C'est une appli Windows qui pilote [Claude Code](https://claude.com/claude-code)
 
 3. **Valide les moments.** Pour chacun tu as un aperçu vidéo, une image du cadrage vertical, l'accroche proposée et un court résumé. Coche ceux à garder, et demande des changements avec tes mots : « commence le 3 dix secondes plus tôt », « sur le 2 la caméra est en bas à gauche ».
 
-4. **Récupère tes clips** dans `Vidéos\clips\<date>\` :
+4. **Récupère tes clips** dans `Vidéos/clips/<date>/` :
    - `01_titre.mp4` : le clip ;
    - `01_titre.txt` : un titre et une description à poster avec ;
    - `01_titre_safezone.png` : une image de contrôle qui montre en rouge les zones couvertes par les boutons et la légende de TikTok.
@@ -29,7 +29,8 @@ Les clips font 90 secondes au plus, avec du contexte avant la réaction pour qu'
 
 ## Ce qu'il te faut
 
-- **Windows 10 ou 11**, 64 bits, avec **le Contrôle intelligent des applications (Smart App Control) désactivé** pour l'instant (voir [plus bas](#windows-bloque-linstallateur)).
+- **Windows 10 ou 11**, 64 bits, avec **le Contrôle intelligent des applications (Smart App Control) désactivé** pour l'instant (voir [plus bas](#windows-bloque-linstallateur)),
+  ou **Ubuntu 24.04+ / Debian 13+**, 64 bits, avec un bureau. Les autres distributions Linux ne sont pas encore prises en charge : [ouvre une issue](https://github.com/LezardSC/vod-to-clips/issues) si tu veux la tienne.
 - **Un abonnement Claude**, Pro (20 $/mois) au minimum. Une longue VOD consomme beaucoup de messages : l'appli affiche ta consommation Claude en haut pour que tu la surveilles.
 - Une **carte graphique NVIDIA** est conseillée : la transcription est bien plus rapide dessus. Sans, elle tourne sur le processeur.
 - Une connexion internet au premier lancement, et quelques Go d'espace disque pour les outils et les modèles.
@@ -49,6 +50,12 @@ Tu n'as pas besoin d'installer Python, ffmpeg ou quoi que ce soit d'autre toi-m�
 
 4. Si Claude Code n'est pas installé, l'appli t'explique comment faire, puis te demande de te connecter avec ton compte Claude.
 
+### Linux
+
+1. Télécharge `VOD to Clips_x.y.z_amd64.deb` depuis la [dernière release](https://github.com/LezardSC/vod-to-clips/releases/latest).
+2. Installe-le depuis le dossier où tu l'as téléchargé : `sudo apt install ./VOD*_amd64.deb`. Ça installe aussi ffmpeg et les codecs vidéo dont l'appli a besoin, depuis ta distribution.
+3. Lance *VOD to Clips* depuis le menu des applications. Le premier lancement télécharge le reste des outils, comme sur Windows.
+
 ### Windows bloque l'installateur
 
 L'installateur n'est pas encore signé. Sur Windows 11, le **Contrôle intelligent des applications** bloque les applis non signées, sans bouton « exécuter quand même ». Pour installer VOD to Clips, il faut le désactiver : *Sécurité Windows → Contrôle des applications et du navigateur → Paramètres du Contrôle intelligent des applications → Désactivé*.
@@ -59,7 +66,7 @@ Si tu vois seulement la fenêtre bleue SmartScreen (« Windows a protégé votre
 
 ## Langue
 
-L'appli est en anglais, ou en français si Windows est en français. Tu peux changer entre deux VODs avec le menu en haut à droite.
+L'appli est en anglais, ou en français si ton système est en français. Tu peux changer entre deux VODs avec le menu en haut à droite.
 
 Ce réglage est aussi **la langue dans laquelle tu streames** : une nouvelle VOD est transcrite dans cette langue, et ses clips (sous-titres, accroches, titres, descriptions) sont écrits dans cette langue. Une VOD déjà préparée garde la langue dans laquelle elle a été préparée, donc change avant de lancer une nouvelle VOD.
 
@@ -81,6 +88,8 @@ VOD to Clips envoie la transcription de ta VOD, les messages du chat et des capt
 ## Désinstallation
 
 Désinstalle *VOD to Clips* depuis *Paramètres → Applications*. Pour supprimer aussi ce que l'appli a téléchargé au premier lancement, supprime `%LOCALAPPDATA%\com.clipfactory.app`. Tes clips restent dans `Vidéos\clips` jusqu'à ce que tu les supprimes.
+
+Sur Linux : `sudo apt remove vod-to-clips`, puis supprime `~/.local/share/com.clipfactory.app` pour les outils téléchargés. Tes clips restent dans `~/Vidéos/clips`.
 
 ## Pour les développeurs
 

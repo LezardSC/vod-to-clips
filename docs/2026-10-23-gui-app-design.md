@@ -22,7 +22,7 @@ Deliverable: a **Windows desktop app** a friend installs and double-clicks. It d
 - Real visual design: v1 is minimal and functional (decided by the author).
 - Personalization settings (font, colors): later.
 - Hosting anything: no server, no accounts, no shared API. Every user runs everything on their own machine with their own Claude subscription.
-- macOS / Linux builds.
+- macOS builds. (Linux was added in 0.3.0, see *Linux* below.)
 - Optimizing for machines without an NVIDIA GPU: Whisper falls back to CPU and may be slow; accepted for now, revisited later.
 
 ## Anti-goals
@@ -45,6 +45,7 @@ Deliverable: a **Windows desktop app** a friend installs and double-clicks. It d
 - **ffmpeg and TwitchDownloaderCLI are downloaded at first launch** (both open source, distributed as Windows executables on GitHub), with a progress bar. No manual step for the user; `factory/chat.py` currently reads the path from `TWITCH_DOWNLOADER`, the app sets it.
 - **Claude Code is the user's own install.** The app detects it and guides the install and login step by step.
 - **Agents are driven by running the user's `claude` non-interactively** (streamed JSON output, session resume for the conversation), not by the Agent SDK with subscription login (terms of use unclear for third-party apps).
+- **Linux (0.3.0): Ubuntu 24.04+ / Debian 13+ only**, as a `.deb` built on `ubuntu-24.04`; other distributions wait for issues. ffmpeg and the GStreamer H.264 plugins (clip playback in WebKitGTK) are `.deb` dependencies from apt, not downloads; TwitchDownloaderCLI's Linux build is downloaded like on Windows. `claude auth login` opens through `x-terminal-emulator`. The app sets `FACTORY_WSL=0`, so the factory keeps Linux paths even when the app runs inside WSL. Subtitle and bubble fonts are bundled (Anton, Liberation Sans) on both OSes.
 
 ## Architecture
 
