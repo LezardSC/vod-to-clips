@@ -53,8 +53,8 @@ You don't need to install Python, ffmpeg or anything else yourself.
 ### Linux
 
 1. Download `VOD to Clips_x.y.z_amd64.deb` from the [latest release](https://github.com/LezardSC/vod-to-clips/releases/latest).
-2. Install it from the folder you downloaded it to: `sudo apt install ./VOD*_amd64.deb`. This also installs ffmpeg and the video codecs the app needs from your distribution.
-3. Start *VOD to Clips* from your applications menu. The first launch downloads the rest of the tools, as on Windows.
+2. Install it from the folder you downloaded it to: `sudo apt install ./VOD*_amd64.deb`. This also installs ffmpeg and the video codecs the app needs from your distribution. If you installed it with `dpkg -i` instead and it stopped on missing dependencies, run `sudo apt install -f` to finish.
+3. Start *VOD to Clips* from your applications menu, or run `vod-to-clips` in a terminal. The first launch downloads the rest of the tools, as on Windows.
 
 ### Windows blocks the installer
 
