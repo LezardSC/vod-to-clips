@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { type Clip } from "../api";
 import { clipChangeMessage, showReview } from "./review";
 
-vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => `asset://${path}` }));
+vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => `http://asset.localhost/${path}` }));
 
 const clip = (id: number): Clip => ({
   id,

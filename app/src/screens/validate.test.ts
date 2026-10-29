@@ -10,7 +10,7 @@ import {
   showValidate,
 } from "./validate";
 
-vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => `asset://${path}` }));
+vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => `http://asset.localhost/${path}` }));
 
 const moment = (id: number, over: Partial<Moment> = {}): Moment => ({
   id,

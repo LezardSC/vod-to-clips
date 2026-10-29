@@ -14,7 +14,14 @@ export function player(src: string): HTMLVideoElement {
   video.preload = "metadata";
   video.setAttribute("controlsList", "nofullscreen nodownload noplaybackrate noremoteplayback");
   video.disablePictureInPicture = true;
-  video.src = src;
+  // WebKitGTK (Linux) hands media to GStreamer, which only reads http(s) and blob URLs: a file on
+  // Tauri's `asset:` scheme there is fetched and played from memory. WebView2 gets http URLs.
+  if (/^(https?|blob):/.test(src)) video.src = src;
+  else
+    fetch(src)
+      .then((r) => r.blob())
+      .then((blob) => (video.src = URL.createObjectURL(blob)))
+      .catch(() => (video.src = src));
   return video;
 }
 
