@@ -15,10 +15,8 @@ from .output import publish
 from .geometry import Composition, compose, content_zoom_crop, out_time, zoom_crop
 from .paths import WorkDir
 from .placement import hook_x, place_fit
-from .schemas import Box, Layout, MomentList, Recipe, SubtitleEdits, load_json
-from .schemas import Span
+from .schemas import Box, Layout, MomentList, Recipe, Span, SubtitleEdits, load_json
 from .subtitles import clip_words, speakers_for, write_ass
-
 
 
 class RenderError(Exception):
@@ -158,7 +156,7 @@ def extract_covers(wd: WorkDir, moment_id: int, spans: list[Span]) -> bool:
     return spans[0].start >= meta["extract_start"] and spans[-1].end <= meta["end"] + MARGIN
 
 
-def _ensure_extract(wd: WorkDir, moment_id: int, spans: list[Span]) -> float:
+def ensure_extract(wd: WorkDir, moment_id: int, spans: list[Span]) -> float:
     """Make sure the extract covers the spans (no metadata, or too short: extract again); returns its start."""
     ext = wd.extract(moment_id)
     if extract_covers(wd, moment_id, spans):
@@ -214,13 +212,13 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
     subs = wd.subs(moment_id)
     edits = load_json(SubtitleEdits, subs) if subs.exists() else None
 
-    x0 = _ensure_extract(wd, moment_id, spans)
+    x0 = ensure_extract(wd, moment_id, spans)
     msgs = {m.id: m for m in load_messages(wd.chat)}
     tmp = wd.dir / "render" / str(moment_id)
     tmp.mkdir(parents=True, exist_ok=True)
     comp = compose(lay)
     try:
-        ass = write_ass(clip_words(wd, moment, spans), spans, tmp / "subs.ass", edits, speakers_for(wd, moment.speakers),
+        ass = write_ass(clip_words(wd, spans), spans, tmp / "subs.ass", edits, speakers_for(wd, moment.speakers),
                         language=wd.language())
     except ValueError as e:
         raise RenderError(tr(f"sous-titres {moment_id} : {e} parmi les mots affichés (relancer `factory subs`)",

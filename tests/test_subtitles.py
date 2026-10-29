@@ -2,8 +2,13 @@ import pytest
 
 from factory import config
 from factory.schemas import Span, SpeakerSpan, SubFix, SubtitleEdits
-from factory.subtitles import _ass_color, apply_edits, build_ass, censor_word, glue_elisions, shown_words
+from factory.subtitles import _ass_color, apply_edits, censor_word, glue_elisions, shown_words, write_ass
 from factory.transcript import Word
+
+
+def build_ass(words, speakers, spans, out, edits=None, *, language):
+    """The subtitles of a clip made of `spans`, from every transcript word (render does the same via clip_words)."""
+    return write_ass(shown_words(words, spans), spans, out, edits, speakers, language=language)
 
 
 def words_at(times):

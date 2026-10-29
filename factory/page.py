@@ -28,6 +28,8 @@ def type_label(moment_type: str) -> str:
 
 def no_moments() -> str:
     return tr("Aucun moment n'a passé la barre de qualité pour cette VOD.", "No moment cleared the quality bar for this VOD.")
+
+
 LOW_CONFIDENCE = 0.5
 
 CSS = """
@@ -92,7 +94,7 @@ def _card(m: dict) -> str:
 </section>"""
 
 
-def _collect(wd: WorkDir, progress: Callable[[int, int], None] | None = None) -> tuple[float | None, list[dict]]:
+def collect(wd: WorkDir, progress: Callable[[int, int], None] | None = None) -> tuple[float | None, list[dict]]:
     """Make the previews and stills under <output_dir>/_validation; one dict per moment, file fields as Paths.
 
     `progress(index, total)` is called (1-based) before each moment's files are made.
@@ -154,7 +156,7 @@ class MomentsPayload(TypedDict):
     moments: list[MomentAssets]
 
 
-_FILE_FIELDS = ("preview", "still", "debug")
+FILE_FIELDS = ("preview", "still", "debug")
 
 
 def build_assets(wd: WorkDir, progress: Callable[[int, int], None] | None = None) -> MomentsPayload:
@@ -163,18 +165,18 @@ def build_assets(wd: WorkDir, progress: Callable[[int, int], None] | None = None
     The three file fields (preview, still, debug) are absolute native paths (`native_path`); `vod` is the
     path as given to the CLI, not converted. `progress(index, total)` reports each moment being made.
     """
-    offset, items = _collect(wd, progress)
+    offset, items = collect(wd, progress)
     moments = []
     for it in items:
         moment = dict(it)
-        for key in _FILE_FIELDS:
+        for key in FILE_FIELDS:
             moment[key] = native_path(it[key]) if it[key] else None
         moments.append(moment)
     return {"vod": str(wd.vod), "offset": offset, "moments": moments}  # type: ignore[typeddict-item]
 
 
 def build(wd: WorkDir) -> Path:
-    offset, items = _collect(wd)
+    offset, items = collect(wd)
     root = wd.output_dir / "_validation"
     cards = [_card(it) for it in items]
     body = "\n".join(cards) or f'<p class="empty">{no_moments()}</p>'

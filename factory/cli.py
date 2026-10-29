@@ -32,11 +32,11 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--offset", type=float)
     pr.add_argument("--force", action="append", default=[])
 
-    s = sub.add_parser("layouts")
+    s = sub.add_parser("layouts", help="detect the screen layout (webcam, content) of each proposed moment")
     s.add_argument("vod")
     s.add_argument("--force", action="append", default=[])
 
-    s = sub.add_parser("page")
+    s = sub.add_parser("page", help="build the validation page of the proposed moments and open it")
     s.add_argument("vod")
     s.add_argument("--no-open", action="store_true")
 
@@ -102,8 +102,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("vod")
     s.add_argument("id", type=int)
 
-    for name in ("extract", "render"):
-        s = sub.add_parser(name)
+    for name, what in (("extract", "cut the validated moments out of the VOD"),
+                       ("render", "render the validated clips and publish them to the clips folder")):
+        s = sub.add_parser(name, help=what)
         s.add_argument("vod")
         s.add_argument("--ids", required=True)
     return p
@@ -127,7 +128,7 @@ def _subs_problems(wd: WorkDir, moment_id: int, edits) -> list[str]:
     recipe = load_json(Recipe, wd.recipe(moment_id))
     language = wd.language()  # an unsupported one is not a subtitle problem: fails on its own
     try:
-        apply_edits(clip_words(wd, moment, recipe.spans), edits, language=language)
+        apply_edits(clip_words(wd, recipe.spans), edits, language=language)
     except ValueError as e:
         return [tr(f"sous-titres {moment_id} : {e} parmi les mots affichés (relancer `factory subs`)",
                    f"subtitles {moment_id}: {e} among the displayed words (re-run `factory subs`)")]
@@ -179,26 +180,34 @@ def _cmd_page(args, wd: WorkDir) -> int:
     return 0
 
 
+def _preview_progress(i: int, total: int) -> None:
+    print(tr(f"Aperçu du moment {i}/{total}…", f"Previewing moment {i}/{total}…"), file=sys.stderr, flush=True)
+
+
 def _cmd_moments(args, wd: WorkDir) -> int:
     if _load_moments(wd) is None:
         return 2
-    def progress(i: int, total: int) -> None:
-        print(tr(f"Aperçu du moment {i}/{total}…", f"Previewing moment {i}/{total}…"), file=sys.stderr, flush=True)
-
-    print(json.dumps(page.build_assets(wd, progress), ensure_ascii=False))
+    print(json.dumps(page.build_assets(wd, _preview_progress), ensure_ascii=False))
     return 0
 
 
-def _selected_ids(args, ml) -> list[int] | None:
-    """The --ids list, checked against the validated moments; prints a French sentence and returns None if not."""
-    raw = [x.strip() for x in args.ids.split(",") if x.strip()]
-    bad = [x for x in raw if not x.lstrip("-").isdigit()]
+def _parse_ids(text: str, option: str) -> list[int] | None:
+    """A comma-separated list of moment numbers; prints a sentence and returns None when an entry is not one."""
+    raw = [x.strip() for x in (text or "").split(",") if x.strip()]
+    bad = [x for x in raw if not x.isdigit()]
     if bad:
-        print(tr(f"--ids : « {bad[0]} » n'est pas un numéro de moment (attendu : des nombres séparés par des virgules, "
-                 f"ex. 1,3)", f"--ids: \"{bad[0]}\" is not a moment number (expected comma-separated numbers, e.g. 1,3)"),
+        print(tr(f"{option} : « {bad[0]} » n'est pas un numéro de moment (attendu : des nombres séparés par des virgules, "
+                 f"ex. 1,3)", f"{option}: \"{bad[0]}\" is not a moment number (expected comma-separated numbers, e.g. 1,3)"),
               file=sys.stderr)
         return None
-    ids = [int(x) for x in raw]
+    return [int(x) for x in raw]
+
+
+def _selected_ids(args, ml) -> list[int] | None:
+    """The --ids list, checked against the validated moments; prints a sentence and returns None if not."""
+    ids = _parse_ids(args.ids, "--ids")
+    if ids is None:
+        return None
     known = sorted(m.id for m in ml.moments)
     unknown = [i for i in ids if i not in known]
     if unknown:
@@ -278,12 +287,9 @@ def _cmd_clips(args, wd: WorkDir) -> int:
 
 
 def _cmd_retire(args, wd: WorkDir) -> int:
-    raw = [x.strip() for x in args.keep.split(",") if x.strip()]
-    if not all(x.isdigit() for x in raw):
-        print(tr("--except : des numéros de moment séparés par des virgules, ex. 1,3",
-                 "--except: comma-separated moment numbers, e.g. 1,3"), file=sys.stderr)
+    keep = _parse_ids(args.keep, "--except")
+    if keep is None:
         return 2
-    keep = {int(x) for x in raw}
     try:
         for i in sorted(output.load_rendered(wd).clips):
             if i in keep:
@@ -340,7 +346,7 @@ def _cmd_subs(args, wd: WorkDir) -> int:
         print(tr(f"moment {args.id} inconnu", f"unknown moment {args.id}"), file=sys.stderr)
         return 2
     recipe = load_json(Recipe, wd.recipe(args.id))
-    for ws in clip_segments(wd, moment, recipe.spans):
+    for ws in clip_segments(wd, recipe.spans):
         print(" ".join(f"{w.start:.2f}:{w.word.strip()}" for w in ws))
     return 0
 
@@ -435,11 +441,8 @@ def _cmd_frames(args, wd: WorkDir) -> int:
 
 
 def _cmd_demo_snapshot(args, wd: WorkDir) -> int:
-    def progress(i: int, total: int) -> None:
-        print(tr(f"Aperçu du moment {i}/{total}…", f"Previewing moment {i}/{total}…"), file=sys.stderr, flush=True)
-
     try:
-        dest, warning = demo.snapshot(wd, args.dest or demo.DEMO_DIR, progress)
+        dest, warning = demo.snapshot(wd, args.dest or demo.DEMO_DIR, _preview_progress)
     except demo.DemoError as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -450,13 +453,11 @@ def _cmd_demo_snapshot(args, wd: WorkDir) -> int:
 
 
 def _cmd_demo_render(args) -> int:
-    raw = [x.strip() for x in (args.ids or "").split(",") if x.strip()]
-    if not all(x.isdigit() for x in raw):
-        print(tr("--ids : des numéros de moment séparés par des virgules, ex. 1,3",
-                 "--ids: comma-separated moment numbers, e.g. 1,3"), file=sys.stderr)
+    ids = _parse_ids(args.ids, "--ids")
+    if ids is None:
         return 2
     try:
-        clips = demo.render_demo(args.dir or demo.DEMO_DIR, [int(x) for x in raw] or None)
+        clips = demo.render_demo(args.dir or demo.DEMO_DIR, ids or None)
     except (demo.DemoError, SchemaError, RenderError, OutputError) as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -495,7 +496,7 @@ def _force_utf8() -> None:
 def main(argv: list[str] | None = None, work_root: Path | None = None) -> int:
     _force_utf8()
     args = build_parser().parse_args(argv)
-    valid = _FORCE_STEPS[args.cmd] if args.cmd in _FORCE_STEPS else None
+    valid = _FORCE_STEPS.get(args.cmd)
     bad = [f for f in getattr(args, "force", []) if valid is not None and f not in valid]
     if bad:
         print(tr(f"--force : étape inconnue « {bad[0]} ». Étapes valides : {', '.join(valid)}",

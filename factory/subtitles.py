@@ -9,7 +9,7 @@ from typing import NamedTuple
 from . import config
 from .geometry import out_time
 from .lang import tr
-from .schemas import Moment, Span, SpeakerSpan, SubtitleEdits
+from .schemas import Span, SpeakerSpan, SubtitleEdits
 from .transcript import Segment, Word, load as load_transcript
 
 MAX_WORDS = 3
@@ -132,7 +132,7 @@ def shown_words(words: list[Word], spans: list[Span]) -> list[Word]:
     return [w for w in words if out_time(w.start, spans) is not None]
 
 
-def clip_segments(wd, moment: Moment, spans: list[Span], segments: list[Segment] | None = None) -> list[list[Word]]:
+def clip_segments(wd, spans: list[Span], segments: list[Segment] | None = None) -> list[list[Word]]:
     """The words a clip shows as subtitles, grouped by transcript segment (empty segments left out).
 
     Pass `segments` when the transcript is already loaded, to avoid parsing it again."""
@@ -142,9 +142,9 @@ def clip_segments(wd, moment: Moment, spans: list[Span], segments: list[Segment]
     return [ws for ws in shown if ws]
 
 
-def clip_words(wd, moment: Moment, spans: list[Span], segments: list[Segment] | None = None) -> list[Word]:
+def clip_words(wd, spans: list[Span], segments: list[Segment] | None = None) -> list[Word]:
     """The words a clip shows as subtitles, in order (single source for `subs`, `check subs` and the render)."""
-    return [w for ws in clip_segments(wd, moment, spans, segments) for w in ws]
+    return [w for ws in clip_segments(wd, spans, segments) for w in ws]
 
 
 # The style's margins are unused: every line carries its own \pos.
@@ -162,11 +162,6 @@ Style: Sub,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-
-
-def build_ass(words: list[Word], speakers: list[SpeakerSpan], spans: list[Span], out: Path,
-              edits: SubtitleEdits | None = None, *, language: str) -> Path:
-    return write_ass(shown_words(words, spans), spans, out, edits, speakers, language=language)
 
 
 def write_ass(shown: list[Word], spans: list[Span], out: Path, edits: SubtitleEdits | None = None,

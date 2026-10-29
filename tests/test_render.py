@@ -235,11 +235,11 @@ def test_ensure_extract_reuses_covering_extract_and_redoes_short_one(wd, monkeyp
     monkeypatch.setattr(render, "extract", lambda vod, a, b, out, margin: calls.append((a, b, margin)) or (out, 0.5))
     meta = wd.extracts_dir / "1.json"
     meta.write_text(json.dumps({"extract_start": 0.0, "start": 1.0, "end": 10.0}))
-    assert render._ensure_extract(wd, 1, [Span(start=1.0, end=12.0)]) == 0.0 and not calls
-    assert render._ensure_extract(wd, 1, [Span(start=1.0, end=16.0)]) == 0.5
+    assert render.ensure_extract(wd, 1, [Span(start=1.0, end=12.0)]) == 0.0 and not calls
+    assert render.ensure_extract(wd, 1, [Span(start=1.0, end=16.0)]) == 0.5
     assert calls == [(1.0, 16.0, render.MARGIN)]
     meta.unlink()
-    render._ensure_extract(wd, 1, [Span(start=1.0, end=5.0)])
+    render.ensure_extract(wd, 1, [Span(start=1.0, end=5.0)])
     assert len(calls) == 2
 
 
@@ -273,13 +273,12 @@ def test_recipe_problems_are_english_whatever_the_language(wd, monkeypatch):
 
 
 def test_clip_words_groups_by_segment(wd):
-    from factory.schemas import MomentList, Span, load_json
+    from factory.schemas import Span
     from factory.subtitles import clip_segments, clip_words
-    moment = load_json(MomentList, wd.moments).moments[0]
     spans = [Span(start=1.0, end=3.2)]
-    assert [w.word.strip() for w in clip_words(wd, moment, spans)] == ["salut", "tout", "le"]
-    assert len(clip_segments(wd, moment, spans)) == 1
-    assert clip_segments(wd, moment, [Span(start=10.0, end=12.0)]) == []
+    assert [w.word.strip() for w in clip_words(wd, spans)] == ["salut", "tout", "le"]
+    assert len(clip_segments(wd, spans)) == 1
+    assert clip_segments(wd, [Span(start=10.0, end=12.0)]) == []
 
 
 def test_content_zoom_magnifies_the_content_and_keeps_the_cam_band():

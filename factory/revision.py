@@ -94,7 +94,7 @@ def prune_subs(wd: WorkDir, moment_id: int) -> list[str]:
         raise SchemaError(tr(f"moment {moment_id} inconnu", f"unknown moment {moment_id}"))
     recipe = load_json(Recipe, wd.recipe(moment_id))
     edits = load_json(SubtitleEdits, path)
-    starts = [w.start for w in clip_words(wd, moment, recipe.spans)]
+    starts = [w.start for w in clip_words(wd, recipe.spans)]
 
     def shown(at: float) -> bool:
         return any(abs(s - at) <= MATCH_TOL for s in starts)
