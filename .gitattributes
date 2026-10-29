@@ -1,0 +1,2 @@
+# Shell scripts run under Linux/WSL even from a Windows checkout: keep them LF.
+*.sh text eol=lf
