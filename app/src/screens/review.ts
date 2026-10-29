@@ -1,13 +1,12 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { type Clip } from "../api";
 import { t } from "../i18n";
+import { el, player, roundParts } from "./dom";
 import { type ChangeRequest, changeRequests } from "./validate";
 
 /** One message for the whole review round; the skill's review mode applies it. */
 export function clipChangeMessage(requests: ChangeRequest[], note: string): string {
-  const parts = requests.map((r) => `[${r.id}] ${r.text}`);
-  if (note) parts.push(`[note] ${note}`);
-  return `Clip changes: ${parts.join("; ")}.`;
+  return `Clip changes: ${roundParts(requests, note)}.`;
 }
 
 /** Frees the files: a video the WebView still holds open cannot be overwritten by the next render. */
@@ -19,24 +18,12 @@ export function releaseVideos(root: ParentNode): void {
   }
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
 function card(c: Clip, onInput: () => void): HTMLElement {
   const title = el("p", "moment-title");
   title.append(`${c.id}. ${c.title} — ${Math.round(c.duration)} s`);
 
   // A revised clip rewrites the same file: the query keeps the WebView from showing the old one.
-  const video = el("video");
-  video.controls = true;
-  video.preload = "metadata";
-  video.setAttribute("controlsList", "nofullscreen nodownload noplaybackrate noremoteplayback");
-  video.disablePictureInPicture = true;
-  video.src = `${convertFileSrc(c.file)}?v=${Date.now()}`;
+  const video = player(`${convertFileSrc(c.file)}?v=${Date.now()}`);
 
   const change = el("textarea");
   change.dataset.id = String(c.id);
