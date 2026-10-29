@@ -188,10 +188,8 @@ impl Config {
     /// `UV_NO_SYNC` keeps `uv run` from re-syncing the env set up at first launch
     /// (it would drop the CUDA extra).
     pub fn for_tools(tools: &Tools, claude_bin: PathBuf, clips_dir: PathBuf) -> Config {
-        let mut dirs = vec![
-            tools.uv.parent().expect("uv has a parent").to_path_buf(),
-            tools.ffmpeg_dir.clone(),
-        ];
+        let mut dirs = vec![tools.uv.parent().expect("uv has a parent").to_path_buf()];
+        dirs.extend(tools.ffmpeg_dir.clone());
         dirs.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
         ));
@@ -1488,7 +1486,7 @@ mod tests {
         let data = PathBuf::from("data");
         let tools = Tools {
             uv: data.join("bin/uv.exe"),
-            ffmpeg_dir: data.join("tools/ffmpeg/bin"),
+            ffmpeg_dir: Some(data.join("tools/ffmpeg/bin")),
             downloader: data.join("tools/twitch_downloader/TwitchDownloaderCLI.exe"),
             project_dir: data.join("project"),
         };
@@ -1508,7 +1506,28 @@ mod tests {
         assert_eq!(var("TWITCH_DOWNLOADER"), Some(path_str(&tools.downloader)));
         assert_eq!(var("UV_NO_SYNC"), Some("1".into()));
         let path: Vec<PathBuf> = std::env::split_paths(&var("PATH").unwrap()).collect();
-        assert_eq!(path[..2], [data.join("bin"), tools.ffmpeg_dir.clone()]);
+        assert_eq!(
+            path[..2],
+            [data.join("bin"), tools.ffmpeg_dir.clone().unwrap()]
+        );
+    }
+
+    #[test]
+    fn system_ffmpeg_adds_no_path_entry() {
+        let data = PathBuf::from("data");
+        let tools = Tools {
+            uv: data.join("bin/uv"),
+            ffmpeg_dir: None,
+            downloader: data.join("tools/twitch_downloader/TwitchDownloaderCLI"),
+            project_dir: data.join("project"),
+        };
+        let cfg = Config::for_tools(&tools, PathBuf::from("claude"), PathBuf::from("clips"));
+        let path = cfg.env.iter().find(|(k, _)| k == "PATH").unwrap().1.clone();
+        let path: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        let system: Vec<PathBuf> =
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+        assert_eq!(path[0], data.join("bin"));
+        assert_eq!(path[1..], system[..]);
     }
 
     fn moments_events(events: &[Event]) -> usize {
