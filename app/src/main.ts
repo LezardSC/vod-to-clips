@@ -114,7 +114,11 @@ function go(next: Screen) {
   }
 }
 
-const STEP_OF_PHASE: Partial<Record<Phase["kind"], string>> = { Preparing: "Prepare", Rendering: "Render" };
+const STEP_OF_PHASE: Partial<Record<Phase["kind"], string>> = {
+  Preparing: "Prepare",
+  Selecting: "Select",
+  Rendering: "Render",
+};
 
 function onPhase({ phase, busy }: { phase: Phase; busy: boolean }) {
   switch (phase.kind) {

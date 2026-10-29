@@ -79,6 +79,18 @@ describe("review wiring", () => {
     expect(document.querySelectorAll("#screen video").length).toBe(2);
   });
 
+  it("starting_over_shows_moment_choice_as_current_step", async () => {
+    const handlers = await boot();
+    handlers.get("phase")!({ phase: { kind: "Preparing" }, busy: true });
+    handlers.get("phase")!({ phase: { kind: "Choosing" }, busy: false });
+    handlers.get("resume")!({ moments: 3, clips: 0 });
+    // "Start over": the backend goes straight to Selecting, the progress screen is drawn again.
+    handlers.get("phase")!({ phase: { kind: "Selecting" }, busy: true });
+    const steps = [...document.querySelectorAll<HTMLElement>("#screen .steps li")];
+    expect(steps.find((li) => li.dataset.step === "Prepare")!.className).toBe("past");
+    expect(steps.find((li) => li.dataset.step === "Select")!.className).toBe("current waiting");
+  });
+
   it("finished_shows_done_with_clip_files", async () => {
     const handlers = await boot();
     handlers.get("clips")!({ moments: 3, clips });
