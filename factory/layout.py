@@ -1,5 +1,6 @@
 """Per-moment layout detection: where the webcam, the content and the overlays are."""
 
+import hashlib
 import urllib.request
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +14,7 @@ from .schemas import Box, Layout
 
 YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/"
              "face_detection_yunet_2023mar.onnx")
+YUNET_SHA256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"  # same pin as the CI workflows
 FACECAM_MIN_FACE_RATIO = 0.075  # full-screen webcams: 0.084-0.107 of the width; overlay webcams: <= 0.04
 STILL_FACE = 5.0  # mean grey change of a face box between frames: pictures 2.9, real and animated faces >= 7.7
 MIN_FACE_RATIO = 0.015  # smallest real webcam face seen: 0.022 of the width; drawn faces on break screens: ~0.006
@@ -41,10 +43,19 @@ FACE_MOVE_FRAC = 0.15  # the face centre travels more than this fraction of the 
 
 
 def ensure_model() -> Path:
+    """The face detection model, downloaded on first use (installs bundle it) and checked against its pinned hash."""
     path = config.MODELS_DIR / "face_detection_yunet_2023mar.onnx"
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        urllib.request.urlretrieve(YUNET_URL, path)
+        part = path.with_suffix(".part")
+        try:
+            urllib.request.urlretrieve(YUNET_URL, part)
+            digest = hashlib.sha256(part.read_bytes()).hexdigest()
+            if digest != YUNET_SHA256:
+                raise RuntimeError(f"{YUNET_URL}: sha256 {digest}, expected {YUNET_SHA256}")
+            part.replace(path)
+        finally:
+            part.unlink(missing_ok=True)
     return path
 
 

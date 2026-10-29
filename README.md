@@ -107,7 +107,7 @@ Without the app, you can run the flow straight from Claude Code in the repo: see
 /clips d:/vods/2026-10-21_14-11-18.mp4 https://www.twitch.tv/videos/XXXXXXXXXX --lang fr
 ```
 
-Outside the app, clips go to `~/Videos/clips` on Windows and `/mnt/d/clips` under WSL; set `FACTORY_CLIPS` to choose another folder.
+Outside the app, clips go to `~/Videos/clips` on Windows and `~/clips` under WSL; set `FACTORY_CLIPS` to choose another folder.
 
 ### Test without a VOD or Claude
 
