@@ -229,3 +229,17 @@ def test_forcing_transcribe_takes_the_current_setting(mono_track_vod, tmp_path, 
     monkeypatch.setenv("FACTORY_LANG", "fr")
     assert main(["prepare", str(mono_track_vod), "--force", "transcribe"], work_root=tmp_path) == 0
     assert seen == ["en", "fr"]
+
+
+def test_unreadable_twitch_audio_disables_the_chat_only(mono_track_vod, tmp_path, fake_transcribe, monkeypatch):
+    from factory import align, media
+    _fake_chat(monkeypatch)
+    monkeypatch.setattr(chat, "download_audio", lambda vid, out: out)
+
+    def broken(*a):
+        raise media.FfmpegError("ffmpeg", "Invalid data found when processing input")
+
+    monkeypatch.setattr(align, "find_offset", broken)
+    assert main(["prepare", str(mono_track_vod), "--twitch", "1234567890"], work_root=tmp_path) == 0
+    st = _chat(WorkDir(mono_track_vod, root=tmp_path))
+    assert st["enabled"] is False and "Invalid data" in st["reason"]

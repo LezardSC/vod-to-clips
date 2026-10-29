@@ -148,7 +148,7 @@ def test_workdir_name_is_filesystem_safe(tmp_path):
     for name in (long_name, 'Partie 1: "Cités" ?.mp4', "trailing dot..mp4"):
         wd = WorkDir(Path("/x") / name, root=tmp_path)
         assert wd.dir.parent == tmp_path and wd.dir.is_dir()
-        assert len(wd.dir.name) <= 80 and not set(wd.dir.name) & set('<>:"/\|?*')
+        assert len(wd.dir.name) <= 80 and not set(wd.dir.name) & set(r'<>:"/\|?*')
         assert not wd.dir.name.endswith((".", " "))
 
 
@@ -184,3 +184,16 @@ def test_unknown_work_dir_language_is_a_clear_error(tmp_path):
     wd.mark_done("transcribe", source="mix", language="xx")
     with pytest.raises(SchemaError, match=r"unsupported clip language 'xx' in .*state\.json \(supported: en, fr\)"):
         wd.language()
+
+
+def test_unreadable_state_is_a_clear_error(tmp_path):
+    wd = WorkDir(Path("/x/2026-10-20_a.mp4"), root=tmp_path)
+    wd.state.write_text('{"probe": {"do', encoding="utf-8")
+    with pytest.raises(SchemaError, match="state.json"):
+        wd.is_done("probe")
+
+
+def test_state_is_written_without_a_temporary_file_left(tmp_path):
+    wd = WorkDir(Path("/x/2026-10-20_a.mp4"), root=tmp_path)
+    wd.mark_done("probe")
+    assert [p.name for p in wd.dir.iterdir() if p.name.endswith(".tmp")] == []
