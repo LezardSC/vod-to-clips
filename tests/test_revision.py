@@ -1,7 +1,7 @@
 import json
 
 from factory.cli import main
-from factory.output import load_rendered, save_rendered
+from factory.output import save_rendered
 from factory.revision import prune_subs, recipe_changes, subs_changes
 from factory.schemas import ClipFiles, RenderedClips
 

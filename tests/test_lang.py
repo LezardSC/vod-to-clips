@@ -1,6 +1,6 @@
 import pytest
 
-from factory import config, lang, page, prepare
+from factory import lang, page, prepare
 from factory.cli import main
 
 

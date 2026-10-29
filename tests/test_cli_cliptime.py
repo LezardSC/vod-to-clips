@@ -1,4 +1,3 @@
-import json
 
 from factory.cli import main
 from factory.paths import WorkDir

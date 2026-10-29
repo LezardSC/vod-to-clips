@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from conftest import moment_dict, recipe_dict
+from conftest import recipe_dict
 from factory import config
 from factory.cli import main
 from factory.output import load_rendered, publish, save_rendered
