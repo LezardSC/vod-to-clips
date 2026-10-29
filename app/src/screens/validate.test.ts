@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   changeMessage,
   changeRequests,
@@ -9,8 +9,11 @@ import {
   selectedIds,
   showValidate,
 } from "./validate";
+import { stubObserver } from "./observer.fixture";
 
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => `http://asset.localhost/${path}` }));
+// Videos load as they near the screen: here every one is on screen.
+beforeEach(() => stubObserver(true));
 
 const moment = (id: number, over: Partial<Moment> = {}): Moment => ({
   id,

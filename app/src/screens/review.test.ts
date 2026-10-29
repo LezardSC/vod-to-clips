@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type Clip } from "../api";
 import { clipChangeMessage, showReview } from "./review";
+import { stubObserver } from "./observer.fixture";
 
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => `http://asset.localhost/${path}` }));
+// Videos load as they near the screen: here every one is on screen.
+beforeEach(() => stubObserver(true));
 
 const clip = (id: number): Clip => ({
   id,
