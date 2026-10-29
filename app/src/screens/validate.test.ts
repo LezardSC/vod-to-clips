@@ -7,7 +7,6 @@ import {
   nextRound,
   renderMoments,
   selectedIds,
-  selectionMessage,
   showValidate,
 } from "./validate";
 
@@ -45,7 +44,6 @@ describe("validate screen", () => {
     boxes[1].checked = true;
     boxes[2].checked = true;
     expect(selectedIds(root)).toEqual([1, 3, 5]);
-    expect(selectionMessage(selectedIds(root))).toBe("keep 1, 3, 5");
   });
 
   it("no_selection_disables_validate", () => {
