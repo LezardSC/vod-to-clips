@@ -171,6 +171,29 @@ mod win {
     }
 }
 
+/// Whether the process whose pid is in `pid_file` is gone, waiting up to 5 s. A killed
+/// grandchild is reparented and stays a zombie until init reaps it, which `kill -0` still
+/// sees: a zombie counts as gone.
+#[cfg(all(test, unix))]
+pub fn gone(pid_file: &std::path::Path) -> bool {
+    let pid = std::fs::read_to_string(pid_file).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let out = Command::new("ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success() || stat.trim().starts_with('Z') {
+            return true;
+        }
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
