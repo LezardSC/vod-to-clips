@@ -77,6 +77,8 @@ export function createDemo(opts: {
   /** The next Claude check says "not logged in" once: the login scenario, or after a Login failure. */
   let loggedOut = scenario === "login";
   let lang: string | null = null;
+  // Preferences stay in memory: the demo never writes the real config dir.
+  let prefs: string | null = null;
   let data: DemoData | null = null;
   /** Bumped by cancelJob: a sequence started before it stops emitting. */
   let generation = 0;
@@ -259,6 +261,10 @@ export function createDemo(opts: {
     cancelJob: async () => {
       generation += 1;
       emit("phase", { phase: { kind: "Idle" }, busy: false });
+    },
+    getPrefs: async () => prefs,
+    setPrefs: async (json) => {
+      prefs = json;
     },
     getLang: async () => lang,
     setLang: async (l) => {
