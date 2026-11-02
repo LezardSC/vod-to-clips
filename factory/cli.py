@@ -82,7 +82,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--ids")
     s.add_argument("--open", action="store_true")
     s.add_argument("--dir", type=local_path, default=None)
-    s.add_argument("--prefs", type=local_path, default=None, help="preferences JSON to render with")
 
     s = sub.add_parser("clips", help="print the published clips of the VOD as JSON")
     s.add_argument("vod")
@@ -468,7 +467,7 @@ def _cmd_demo_render(args) -> int:
     if ids is None:
         return 2
     try:
-        clips = demo.render_demo(args.dir or demo.DEMO_DIR, ids or None, prefs_file=args.prefs)
+        clips = demo.render_demo(args.dir or demo.DEMO_DIR, ids or None)
     except (demo.DemoError, SchemaError, RenderError, OutputError) as e:
         print(str(e), file=sys.stderr)
         return 2
