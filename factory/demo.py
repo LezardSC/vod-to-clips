@@ -9,8 +9,8 @@ from pathlib import Path
 from . import config, page
 from .chat import ChatMessage, load_messages
 from .lang import tr
-from .paths import DemoWorkDir, WorkDir, write_atomic
-from .prefs import load_prefs
+from .paths import DemoWorkDir, WorkDir
+from .prefs import EditingPrefs, Preferences, load_prefs
 from .render import ensure_extract, extract_covers, render_clip
 from .schemas import Box, ChatPopup, Layout, Moment, MomentList, Recipe, Span, Zoom, load_json
 
@@ -129,7 +129,9 @@ def snapshot(src: WorkDir, dest: Path = DEMO_DIR,
 def render_demo(root: Path = DEMO_DIR, ids: list[int] | None = None, prefs_file: Path | None = None) -> list[Path]:
     """Render the snapshot's clips into root/out (every moment with a recipe by default); no VOD, no Claude.
 
-    `prefs_file` (a preferences JSON, as the app saves it) becomes the snapshot's preferences first."""
+    `prefs_file` (a preferences JSON, as the app saves it) sets the look for this run only: subtitles, layout and
+    zoom strength. Its editing rules are left out (the demo recipes always have a hook, pop-ups and zooms) and
+    nothing is written, so the next run without it renders the snapshot's own look again."""
     root = Path(root)
     demo_json = root / "demo.json"
     if not demo_json.exists():
@@ -137,7 +139,10 @@ def render_demo(root: Path = DEMO_DIR, ids: list[int] | None = None, prefs_file:
                            f"no demo snapshot in {root}: run \"uv run python -m factory demo-snapshot <vod>\""))
     wd = DemoWorkDir(root)
     if prefs_file is not None:
-        write_atomic(wd.preferences, load_prefs(prefs_file).model_dump_json(indent=2))
+        given = load_prefs(prefs_file)
+        look = Preferences(subtitles=given.subtitles, layout=given.layout,
+                           editing=EditingPrefs(zoom_strength=given.editing.zoom_strength))
+        wd.prefs = lambda: look
     known = [m.id for m in load_json(MomentList, wd.moments).moments]
     with_recipe = [i for i in known if wd.recipe(i).exists()]
     if ids is None:
