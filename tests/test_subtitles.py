@@ -224,3 +224,42 @@ def test_max_line_fits_width_at_max_size(key):
     m = sub_metrics(SubtitlePrefs(font=key, size=140))
     width = pil_font(config.SUB_FONTS[key], m.ass_size).getlength("MAIS C'EST PAS POSSIBLE ÇA"[:m.max_chars])
     assert width <= 2 * (config.SUB_POS[0] - config.SAFE_LEFT_X), (key, width)
+
+
+# --- Final review: lines too wide for the screen (long words, wide fonts, big sizes) ---
+
+def ass_for(tmp_path, text, **prefs):
+    words = [Word(1.0, 1.4, f" {text}", 0.9)]
+    spans = [Span(start=0, end=5)]
+    return write_ass(words, spans, tmp_path / "w.ass", language="fr", prefs=SubtitlePrefs(**prefs)).read_text(
+        encoding="utf-8")
+
+
+def scale_of(text: str) -> int:
+    m = re.search(r"\\fscx(\d+)\\fscy\1", text)
+    return int(m.group(1)) if m else 100
+
+
+@pytest.mark.parametrize("key,word", [("montserrat", "MALHEUREUSEMENT"), ("poppins", "MALHEUREUSEMENT"),
+                                      ("luckiest", "malheureusement")])
+def test_long_word_is_shrunk_to_fit(tmp_path, key, word):
+    from factory.subtitles import line_width
+    m = sub_metrics(SubtitlePrefs(font=key, size=140))
+    width = line_width(key, m.ass_size, word)
+    assert width > 2 * (config.SUB_POS[0] - config.SAFE_LEFT_X)  # the cases the review measured
+    text = dialogue_texts(ass_for(tmp_path, word, font=key, size=140))[0]
+    assert width * scale_of(text) / 100 <= 2 * (config.SUB_POS[0] - config.SAFE_LEFT_X)
+
+
+def test_lines_below_the_buttons_fit_left_of_them(tmp_path):
+    from factory.subtitles import line_width
+    word = "personnellement"
+    m = sub_metrics(SubtitlePrefs(font="montserrat", size=120, y=1300))
+    width = line_width("montserrat", m.ass_size, word)
+    right = config.SUB_POS[0] + width * scale_of(dialogue_texts(ass_for(tmp_path, word, font="montserrat", size=120,
+                                                                         y=1300))[0]) / 100 / 2
+    assert right <= config.SAFE_RIGHT_X
+
+
+def test_short_lines_are_not_scaled(tmp_path):
+    assert "\\fscx" not in ass_for(tmp_path, "salut", font="montserrat", size=140)
