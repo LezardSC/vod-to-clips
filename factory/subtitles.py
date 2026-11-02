@@ -9,7 +9,6 @@ from typing import NamedTuple
 from . import config
 from .geometry import out_time
 from .lang import tr
-from .prefs import SubtitlePrefs, sub_metrics
 from .schemas import Span, SpeakerSpan, SubtitleEdits
 from .transcript import Segment, Word, load as load_transcript
 
@@ -46,11 +45,11 @@ def _is_streamer(w: Word, speakers: list[SpeakerSpan]) -> bool:
     return not covering or any(s.speaker == "streamer" for s in covering)
 
 
-def _lines(words: list[_Cue], max_words: int = MAX_WORDS, max_chars: int = MAX_CHARS) -> list[list[_Cue]]:
+def _lines(words: list[_Cue]) -> list[list[_Cue]]:
     lines, cur = [], []
     for w in words:
         text = " ".join(x.text for x in cur + [w])
-        if cur and (len(cur) >= max_words or len(text) > max_chars or w.start - cur[-1].end > MAX_GAP
+        if cur and (len(cur) >= MAX_WORDS or len(text) > MAX_CHARS or w.start - cur[-1].end > MAX_GAP
                     or w.streamer != cur[-1].streamer):
             lines.append(cur)
             cur = []
@@ -158,7 +157,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Sub,{font},{size},{text},{text},&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,{outline},0,2,40,180,0,1
+Style: Sub,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,{outline},0,2,40,180,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -166,43 +165,29 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 def write_ass(shown: list[Word], spans: list[Span], out: Path, edits: SubtitleEdits | None = None,
-              speakers: list[SpeakerSpan] | None = None, *, language: str,
-              prefs: SubtitlePrefs = SubtitlePrefs()) -> Path:
+              speakers: list[SpeakerSpan] | None = None, *, language: str) -> Path:
     """Write the karaoke subtitles for words already filtered with `shown_words` / `clip_words`.
 
     `speakers` (the moment's labels, via `speakers_for`) picks the highlight: the streamer's colour, or the
-    content's for words labelled `content`. `prefs` (the VOD's preferences) sets the font, size, position,
-    grouping and colours; without highlight there is one event per line and the content's words keep their
-    colour, so the two voices stay apart."""
+    content's for words labelled `content`."""
     mapped = []
     for w in glue_elisions(apply_edits(shown, edits, language=language)):
         a, b = out_time(w.start, spans), out_time(w.end, spans)
         mapped.append(_Cue(a, b if b is not None else a + (w.end - w.start), w.word.strip(),
                            _is_streamer(w, speakers or [])))
-    m = sub_metrics(prefs)
-    hl_streamer = _ass_color(prefs.highlight_color)
-    hl_content = _ass_color(prefs.content_color)
-    reset = _ass_color(prefs.text_color)
-    x, y = config.SUB_POS[0], m.y
+    hl_streamer = _ass_color(config.SUB_HIGHLIGHT)
+    hl_content = _ass_color(config.SUB_HIGHLIGHT_CONTENT)
+    x, y = config.SUB_POS
     events = []
-
-    def event(start: float, stop: float, text: str) -> None:
-        events.append(f"Dialogue: 0,{_ts(start)},{_ts(max(stop, start + 0.05))},Sub,,0,0,0,,"
-                      f"{{\\an2\\pos({x},{y})}}{text}")
-
-    for line in _lines(mapped, m.max_words, m.max_chars):
-        if not prefs.highlight:
-            text = " ".join(c.text for c in line)
-            if not line[0].streamer:  # a line never mixes the two voices (_lines splits on a change)
-                text = f"{{\\c{hl_content}}}{text}{{\\c{reset}}}"
-            event(line[0].start, line[-1].end, text)
-            continue
+    for line in _lines(mapped):
         for i, (start, end, _, streamer) in enumerate(line):
             stop = line[i + 1].start if i + 1 < len(line) else end
             hl = hl_streamer if streamer else hl_content
-            event(start, stop, " ".join(f"{{\\c{hl}}}{c.text}{{\\c{reset}}}" if j == i else c.text
-                                        for j, c in enumerate(line)))
-    body = HEADER.format(w=config.OUT_W, h=config.OUT_H, font=m.family, size=m.ass_size,
-                         outline=config.SUB_OUTLINE, text=reset.rstrip("&"))
+            text = " ".join(f"{{\\c{hl}}}{c.text}{{\\c&H00FFFFFF&}}" if j == i else c.text
+                            for j, c in enumerate(line))
+            events.append(f"Dialogue: 0,{_ts(start)},{_ts(max(stop, start + 0.05))},Sub,,0,0,0,,"
+                          f"{{\\an2\\pos({x},{y})}}{text}")
+    body = HEADER.format(w=config.OUT_W, h=config.OUT_H, font=config.SUB_FONT_NAME, size=config.SUB_SIZE,
+                         outline=config.SUB_OUTLINE)
     out.write_text(body + "\n".join(events) + "\n", encoding="utf-8")
     return out

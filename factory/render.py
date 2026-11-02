@@ -15,7 +15,6 @@ from .output import publish
 from .geometry import Composition, compose, content_zoom_crop, out_time, zoom_crop
 from .paths import WorkDir
 from .placement import hook_x, place_fit
-from .prefs import sub_metrics
 from .schemas import Box, Layout, MomentList, Recipe, Span, SubtitleEdits, load_json
 from .subtitles import clip_words, speakers_for, write_ass
 
@@ -217,11 +216,10 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
     msgs = {m.id: m for m in load_messages(wd.chat)}
     tmp = wd.dir / "render" / str(moment_id)
     tmp.mkdir(parents=True, exist_ok=True)
-    prefs = wd.prefs()
     comp = compose(lay)
     try:
         ass = write_ass(clip_words(wd, spans), spans, tmp / "subs.ass", edits, speakers_for(wd, moment.speakers),
-                        language=wd.language(), prefs=prefs.subtitles)
+                        language=wd.language())
     except ValueError as e:
         raise RenderError(tr(f"sous-titres {moment_id} : {e} parmi les mots affichés (relancer `factory subs`)",
                                   f"subtitles {moment_id}: {e} among the displayed words (re-run `factory subs`)")) from e
@@ -237,7 +235,7 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
     last, idx = "st", 1
     # Subtitles have priority: the hook and the pop-ups are sized first, then moved clear of their band.
     top = max(comp.cam_out_h, config.SAFE_TOP_Y)
-    taken = [sub_metrics(prefs.subtitles).band]
+    taken = [config.SUB_BAND]
     hook_box = None
     if recipe.hook.strip():
         png = tmp / "hook.png"

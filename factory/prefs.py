@@ -5,9 +5,8 @@ VOD's editing) copies the effective preferences into the work dir; every later s
 that snapshot, so changing Preferences never alters clips already being edited or finished."""
 
 import json
-import math
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -102,22 +101,3 @@ def snapshot(wd) -> Preferences:
     p = current()
     write_atomic(wd.preferences, p.model_dump_json(indent=2))
     return p
-
-
-class SubMetrics(NamedTuple):
-    family: str
-    ass_size: int
-    max_chars: int
-    max_words: int
-    y: int  # bottom of the line (output pixels), inside the safe zone
-    band: tuple[int, int]  # rows the line can cover: nothing else is drawn there
-
-
-def sub_metrics(p: SubtitlePrefs) -> SubMetrics:
-    """What the subtitle settings mean for the render; the defaults give today's constants."""
-    font = config.SUB_FONTS[p.font]
-    line_h = round(120 * p.size / 100)
-    y = min(max(p.y, config.SAFE_TOP_Y + line_h), config.SAFE_BOTTOM_Y - 10)
-    return SubMetrics(family=font.family, ass_size=round(font.ass_size * p.size / 100),
-                      max_chars=max(8, math.floor(font.max_chars * 100 / p.size)),
-                      max_words=1 if p.mode == "one" else p.words, y=y, band=(y - line_h, y + 10))
