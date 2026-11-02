@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::claude_status::{self, ClaudeStatus};
 use crate::lang::{self, Lang, tr};
 use crate::pipeline::{Config, Event, Pipeline, Sink, Start};
+use crate::prefs;
 use crate::setup::{self, Manifest, Tools};
 use crate::tr_fmt;
 
@@ -37,6 +38,19 @@ pub fn set_lang(app: AppHandle, state: State<'_, AppState>, lang: String) -> Res
     }
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     lang::save(&dir, chosen).map_err(|e| e.to_string())
+}
+
+/// The saved preferences (JSON), if the user ever saved some.
+#[tauri::command]
+pub fn get_prefs(app: AppHandle) -> Option<String> {
+    prefs::load(&app.path().app_config_dir().ok()?)
+}
+
+/// Saves the preferences; they apply to the VODs whose editing starts from now on.
+#[tauri::command]
+pub fn set_prefs(app: AppHandle, json: String) -> Result<(), String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    prefs::save(&dir, &json).map_err(|e| e.to_string())
 }
 
 /// Runs `claude --version` and `claude auth status`: seconds of Node start-up, kept off the
@@ -176,10 +190,12 @@ fn pipeline(app: &AppHandle, state: &AppState) -> Result<Arc<Pipeline>, String> 
     let clips_dir = clips_dir(app)?;
     let emitter = app.clone();
     let sink: Sink = Arc::new(move |event| emit(&emitter, event));
-    let p = Arc::new(Pipeline::new(
+    let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let cfg = prefs::with_env(
         Config::for_tools(&tools, claude_bin, clips_dir),
-        sink,
-    ));
+        &config_dir,
+    );
+    let p = Arc::new(Pipeline::new(cfg, sink));
     *slot = Some(p.clone());
     Ok(p)
 }
