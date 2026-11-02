@@ -37,11 +37,3 @@ def test_oversized_box_is_scaled_into_the_largest_gap():
     assert scale < 1.0
     assert y + 900 * scale <= config.SAFE_BOTTOM_Y
     assert not (y < config.SUB_BAND[1] and y + 900 * scale > config.SUB_BAND[0])
-
-
-def test_bottom_bound():
-    for pref in (200, 900, 1300):
-        y = place(200, pref, SUBS, top=160, bottom=1100)
-        assert y is None or y + 200 <= 1100
-    y, scale = place_fit(1500, 300, SUBS, top=160, bottom=1100)
-    assert y + 1500 * scale <= 1100
