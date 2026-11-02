@@ -94,7 +94,7 @@ def test_second_build_skips_unchanged_previews(wd, monkeypatch):
         calls.append((start, end))
         out.write_bytes(b"x")
 
-    def fake_still(vod, lay, t, out):
+    def fake_still(vod, lay, t, out, layout_prefs=None):
         stills.append(out.name)
         out.write_bytes(b"x")
 
@@ -121,7 +121,7 @@ def stub_assets(monkeypatch):
     from factory import page
 
     monkeypatch.setattr(page, "_preview", lambda vod, s, e, out: out.write_bytes(b"mp4"))
-    monkeypatch.setattr(page, "still", lambda vod, lay, t, out: out.write_bytes(b"png"))
+    monkeypatch.setattr(page, "still", lambda vod, lay, t, out, layout_prefs=None: out.write_bytes(b"png"))
     monkeypatch.setattr(page, "native_path", str)
 
 
@@ -185,3 +185,27 @@ def test_moments_command_without_moments_json_fails_with_a_sentence(wd, capsys):
     assert main(["moments", str(wd.vod)], work_root=wd.dir.parent) == 2
     cap = capsys.readouterr()
     assert cap.out == "" and cap.err.strip()
+
+
+def test_stills_follow_the_current_layout_prefs(wd, monkeypatch, tmp_path):
+    from factory import config, page
+    from factory.prefs import LayoutPrefs
+    seen = []
+
+    def fake_still(vod, lay, t, out, layout_prefs=LayoutPrefs()):
+        seen.append(layout_prefs)
+        out.write_bytes(b"x")
+
+    monkeypatch.setattr(page, "_preview", lambda vod, start, end, out: out.write_bytes(b"x"))
+    monkeypatch.setattr(page, "still", fake_still)
+    prefs_file = tmp_path / "prefs.json"
+    prefs_file.write_text(json.dumps({"layout": {"cam_side": "bottom"}}))
+    monkeypatch.setattr(config, "PREFS_FILE", prefs_file)
+    write(wd, [moment(1, 1, 5, "a")], [layout(1, 0.9)])
+    build(wd)
+    assert seen == [LayoutPrefs(cam_side="bottom")]
+    build(wd)
+    assert len(seen) == 1  # unchanged
+    prefs_file.write_text(json.dumps({"layout": {"cam_side": "top"}}))
+    build(wd)
+    assert seen[1:] == [LayoutPrefs()]  # a preference change redoes the still
