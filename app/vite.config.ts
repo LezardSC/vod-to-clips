@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 const host = process.env.TAURI_DEV_HOST;
+export const FS_ALLOW = ["../factory/fonts", "../dev/demo"].map((p) => fileURLToPath(new URL(p, import.meta.url)));
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
@@ -25,8 +26,9 @@ export default defineConfig(() => ({
           port: 1421,
         }
       : undefined,
-    // The Preferences preview loads the subtitle fonts from ../factory/fonts.
-    fs: { allow: [".."] },
+    // Only the app itself, the subtitle fonts the Preferences preview loads, and the demo snapshot: not the
+    // whole repo (work/ holds the VOD caches).
+    fs: { allow: [".", ...FS_ALLOW] },
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],
