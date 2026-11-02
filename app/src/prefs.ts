@@ -64,21 +64,13 @@ export const LIMITS = {
 
 /** `assSize`: the size the factory gives libass at 100 %; `lineEm`: libass's line height in em (OS/2 win
  * ascent + descent), to turn that size into a CSS font size. */
-export const FONTS: {
-  key: string;
-  family: string;
-  label: string;
-  url: string;
-  assSize: number;
-  lineEm: number;
-  maxChars: number;
-}[] = [
-  { key: "anton", family: "Anton", label: "Anton", url: antonUrl, assSize: 104, lineEm: 1.7334, maxChars: 22 },
-  { key: "bebas", family: "Bebas Neue", label: "Bebas Neue", url: bebasUrl, assSize: 98, lineEm: 1.3, maxChars: 21 },
-  { key: "montserrat", family: "Montserrat Black", label: "Montserrat", url: montserratUrl, assSize: 114, lineEm: 1.562, maxChars: 11 },
-  { key: "poppins", family: "Poppins ExtraBold", label: "Poppins", url: poppinsUrl, assSize: 128, lineEm: 1.762, maxChars: 12 },
-  { key: "bangers", family: "Bangers", label: "Bangers", url: bangersUrl, assSize: 123, lineEm: 1.757, maxChars: 21 },
-  { key: "luckiest", family: "Luckiest Guy", label: "Luckiest Guy", url: luckiestUrl, assSize: 88, lineEm: 1.2256, maxChars: 14 },
+export const FONTS: { key: string; family: string; label: string; url: string; assSize: number; lineEm: number }[] = [
+  { key: "anton", family: "Anton", label: "Anton", url: antonUrl, assSize: 104, lineEm: 1.7334 },
+  { key: "bebas", family: "Bebas Neue", label: "Bebas Neue", url: bebasUrl, assSize: 98, lineEm: 1.3 },
+  { key: "montserrat", family: "Montserrat Black", label: "Montserrat", url: montserratUrl, assSize: 114, lineEm: 1.562 },
+  { key: "poppins", family: "Poppins ExtraBold", label: "Poppins", url: poppinsUrl, assSize: 128, lineEm: 1.762 },
+  { key: "bangers", family: "Bangers", label: "Bangers", url: bangersUrl, assSize: 123, lineEm: 1.757 },
+  { key: "luckiest", family: "Luckiest Guy", label: "Luckiest Guy", url: luckiestUrl, assSize: 88, lineEm: 1.2256 },
 ];
 
 // TikTok's UI zones (factory/config.py), in output pixels (1080x1920).
@@ -150,13 +142,6 @@ export function subLine(s: SubtitlePrefs): { cssPx: number; y: number } {
   const lineH = Math.round((120 * s.size) / 100);
   const y = Math.min(Math.max(s.y, SAFE_TOP_Y + lineH), SAFE_BOTTOM_Y - 10);
   return { cssPx: Math.round((font.assSize * s.size) / 100) / font.lineEm, y };
-}
-
-/** How the factory cuts the words into lines (factory.prefs.sub_metrics): at most `maxWords` words and
- * `maxChars` characters (spaces included) per line. */
-export function lineLimits(s: SubtitlePrefs): { maxWords: number; maxChars: number } {
-  const font = FONTS.find((f) => f.key === s.font) ?? FONTS[0];
-  return { maxWords: s.mode === "one" ? 1 : s.words, maxChars: Math.max(8, Math.floor((font.maxChars * 100) / s.size)) };
 }
 
 /** The y range the position slider offers at this size (always inside the safe zone). */

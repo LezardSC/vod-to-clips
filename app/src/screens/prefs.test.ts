@@ -130,19 +130,3 @@ describe("preview", () => {
     expect(preview(p).querySelector(".sub .hl")).toBeNull();
   });
 });
-
-describe("preview grouping (final review)", () => {
-  it("breaks lines at the font's character limit like the factory", () => {
-    // English sample: "No way that was actually insane", its last two words the content's voice.
-    const p = copyPrefs(DEFAULTS);
-    const text = (tick: number) => {
-      const box = document.createElement("div");
-      renderPreview(box, p, tick);
-      return box.querySelector(".sub")!.textContent!.trim();
-    };
-    expect(text(4)).toBe("actually insane"); // Anton: 22 characters per line
-    p.subtitles.font = "montserrat"; // 11 characters per line at 100 %
-    expect(text(4)).toBe("actually");
-    expect(text(0)).toBe("No way that");
-  });
-});

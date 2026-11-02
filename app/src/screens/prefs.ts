@@ -10,7 +10,6 @@ import {
   OUT_W,
   type Prefs,
   copyPrefs,
-  lineLimits,
   parsePrefs,
   subLine,
   yRange,
@@ -47,15 +46,13 @@ function loadFonts(): void {
   }
 }
 
-/** The sample line cut into the lines the factory would show (subtitles._lines: word and character limits,
- * and a line never mixes the two voices). */
-function groups(words: string[], maxWords: number, maxChars: number): { word: string; content: boolean; index: number }[][] {
+/** The sample line cut into the groups the factory would show (a group never mixes the two voices). */
+function groups(words: string[], size: number): { word: string; content: boolean; index: number }[][] {
   const out: { word: string; content: boolean; index: number }[][] = [];
   let cur: { word: string; content: boolean; index: number }[] = [];
   words.forEach((word, index) => {
     const content = index >= words.length - CONTENT_WORDS;
-    const text = [...cur.map((w) => w.word), word].join(" ");
-    if (cur.length && (cur.length >= maxWords || text.length > maxChars || cur[0].content !== content)) {
+    if (cur.length && (cur.length >= size || cur[0].content !== content)) {
       out.push(cur);
       cur = [];
     }
@@ -83,8 +80,7 @@ export function renderPreview(box: HTMLElement, p: Prefs, tick = 0): void {
 
   const words = t("prefsSample").split(/\s+/);
   const current = tick % words.length;
-  const { maxWords, maxChars } = lineLimits(s);
-  const line = groups(words, maxWords, maxChars).find((g) => g.some((w) => w.index === current))!;
+  const line = groups(words, s.mode === "one" ? 1 : s.words).find((g) => g.some((w) => w.index === current))!;
   const font = FONTS.find((f) => f.key === s.font) ?? FONTS[0];
   const { cssPx, y } = subLine(s);
   const sub = el("div", "sub");
