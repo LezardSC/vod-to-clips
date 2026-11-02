@@ -1,3 +1,4 @@
+import re
 import pytest
 
 from factory import config
@@ -144,3 +145,82 @@ def test_elisions_are_never_split_across_cues(tmp_path):
 def test_automatic_censor_follows_the_vod_language(lang, word, censored):
     out = apply_edits([Word(1.0, 1.2, f" {word}", 0.9)], None, language=lang)
     assert (out[0].word.strip() != word) == censored
+
+
+# --- Preferences (docs/2026-11-02-preferences-design.md) ---
+
+from conftest import FIXTURES  # noqa: E402
+from factory.prefs import SubtitlePrefs, sub_metrics  # noqa: E402
+
+GOLDEN_WORDS = [Word(t, t + 0.4, f" {w}", 0.9) for t, w in
+                [(1.0, "non"), (1.5, "mais"), (2.0, "attends"), (2.5, "regarde"), (5.0, "c'est"), (5.5, "pas"),
+                 (6.0, "possible"), (6.5, "franchement"), (9.0, "putain")]]
+GOLDEN_SPEAKERS = [SpeakerSpan(start=0, end=4.8, speaker="streamer"), SpeakerSpan(start=4.8, end=7.0, speaker="content")]
+GOLDEN_SPANS = [Span(start=0.5, end=7.5), Span(start=8.5, end=10.0)]
+
+
+def golden(tmp_path, **prefs) -> str:
+    out = write_ass(shown_words(GOLDEN_WORDS, GOLDEN_SPANS), GOLDEN_SPANS, tmp_path / "s.ass", None, GOLDEN_SPEAKERS,
+                    language="fr", prefs=SubtitlePrefs(**prefs))
+    return out.read_text(encoding="utf-8")
+
+
+def dialogue_texts(ass: str) -> list[str]:
+    return [line.split(",", 9)[9] for line in ass.splitlines() if line.startswith("Dialogue:")]
+
+
+def test_defaults_are_byte_identical_to_0_3(tmp_path):
+    assert golden(tmp_path) == (FIXTURES / "subs_default.ass").read_text(encoding="utf-8")
+
+
+def test_font_and_size_in_style(tmp_path):
+    style = next(line for line in golden(tmp_path, font="bebas", size=120).splitlines() if line.startswith("Style:"))
+    assert style.startswith(f"Style: Sub,Bebas Neue,{round(config.SUB_FONTS['bebas'].ass_size * 1.2)},")
+
+
+def test_one_word_mode_shows_one_word_per_event(tmp_path):
+    hl = _ass_color(config.SUB_HIGHLIGHT)
+    for text in dialogue_texts(golden(tmp_path, mode="one")):
+        words = re.sub(r"\{[^}]*\}", "", text).split()
+        assert len(words) == 1, text
+    assert hl in dialogue_texts(golden(tmp_path, mode="one"))[0]
+
+
+def test_group_size_follows_words(tmp_path):
+    texts = dialogue_texts(golden(tmp_path, words=2))
+    assert max(len(re.sub(r"\{[^}]*\}", "", t).split()) for t in texts) == 2
+
+
+def test_highlight_off(tmp_path):
+    ass = golden(tmp_path, highlight=False)
+    texts = dialogue_texts(ass)
+    assert _ass_color(config.SUB_HIGHLIGHT) not in ass
+    assert len(texts) == 5  # one event per line: "non mais attends", "regarde", "c'est pas possible", ...
+    content = next(t for t in texts if "possible" in t)
+    assert content.count(_ass_color(config.SUB_HIGHLIGHT_CONTENT)) == 1  # the whole line, once
+    assert _ass_color(config.SUB_HIGHLIGHT_CONTENT) not in texts[0]
+
+
+def test_colors(tmp_path):
+    ass = golden(tmp_path, text_color="#00FF00", highlight_color="#FF0000", content_color="#0000FF")
+    assert ",&H0000FF00,&H0000FF00," in ass and "{\\c&H0000FF00&}" in ass
+    assert "{\\c&H000000FF&}mais" in ass and "{\\c&H00FF0000&}pas" in ass
+
+
+def test_y_is_clamped_to_the_safe_zone(tmp_path):
+    assert f"\\pos(500,{config.SAFE_TOP_Y + 168})" in golden(tmp_path, y=100, size=140)
+    assert "\\pos(500,1470)" in golden(tmp_path, y=1900)
+
+
+def test_default_metrics_are_today_constants():
+    m = sub_metrics(SubtitlePrefs())
+    assert (m.family, m.ass_size, m.max_chars, m.max_words, m.y, m.band) == (
+        "Anton", 104, 22, 3, 820, config.SUB_BAND)
+
+
+@pytest.mark.parametrize("key", sorted(config.SUB_FONTS))
+def test_max_line_fits_width_at_max_size(key):
+    from test_fonts import pil_font
+    m = sub_metrics(SubtitlePrefs(font=key, size=140))
+    width = pil_font(config.SUB_FONTS[key], m.ass_size).getlength("MAIS C'EST PAS POSSIBLE ÇA"[:m.max_chars])
+    assert width <= 2 * (config.SUB_POS[0] - config.SAFE_LEFT_X), (key, width)
