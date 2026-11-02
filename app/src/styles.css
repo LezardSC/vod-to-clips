@@ -55,3 +55,23 @@ h1 { margin: 0; font-size: 1.3rem; }
 
 /* Review screen: the moment cards are reused; the send button is blue once there is something to send. */
 #send-clips:not(:disabled) { background: #2563c9; border-color: #1c4c9c; }
+
+/* Preferences dialog: the form on the left, the 9:16 preview on the right. */
+dialog.prefs { max-width: 46rem; width: calc(100% - 2rem); border: 1px solid #ddd; }
+dialog.prefs .body { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-start; }
+dialog.prefs .form { flex: 1 1 18rem; }
+dialog.prefs .tabs { display: flex; gap: 0.25rem; margin-bottom: 0.5rem; }
+dialog.prefs .tabs .current { font-weight: bold; }
+dialog.prefs .row { margin: 0.5rem 0; }
+dialog.prefs .row label { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+dialog.prefs .hint { font-size: 0.8rem; color: #555; margin: 0.15rem 0 0; }
+dialog.prefs .colors { display: inline-flex; gap: 0.2rem; align-items: center; }
+dialog.prefs .swatch { width: 1.1rem; height: 1.1rem; padding: 0; border: 1px solid #999; }
+dialog.prefs .buttons { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.75rem; }
+.preview { position: relative; width: 270px; height: 480px; overflow: hidden; background: #000; flex: none; }
+.preview .cam, .preview .content { position: absolute; left: 0; right: 0; display: flex; align-items: center;
+  justify-content: center; color: #fff; font-size: 0.8rem; }
+.preview .cam { background: #7a5a44; }
+.preview .content { background: #35577a; }
+.preview .sub { position: absolute; left: 4px; right: 4px; text-align: center; line-height: 1; white-space: nowrap;
+  text-shadow: -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000; }
