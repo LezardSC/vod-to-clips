@@ -22,6 +22,22 @@ def outside_vod_problems(wd: WorkDir, what: str, windows: list[tuple[float, floa
             for a, b in windows if a < 0 or b > dur + 0.05]
 
 
+PREF_OFF = ('recipe {id}: {what} are off in the streamer\'s preferences; {fix} (add "{rule}" to "waived" only '
+            'when the streamer explicitly asked for it on this clip)')
+
+
+def preference_problems(wd: WorkDir, recipe: Recipe) -> list[str]:
+    """What the recipe does that the VOD's preferences turn off, unless the clip waives that rule."""
+    p = wd.prefs().editing
+    broken = [("zooms", not p.zooms and any(z.target == "face" for z in recipe.zooms), "face zooms",
+               "remove the face zooms"),
+              ("cuts", not p.cuts and len(recipe.spans) > 1, "cuts", "use a single span"),
+              ("popups", not p.popups and bool(recipe.popups), "chat pop-ups", "remove the popups"),
+              ("hook", not p.hook and bool(recipe.hook.strip()), "hooks", 'set "hook" to ""')]
+    return [PREF_OFF.format(id=recipe.moment_id, what=what, fix=fix, rule=rule)
+            for rule, bad, what, fix in broken if bad and rule not in recipe.waived]
+
+
 def recipe_problems(wd: WorkDir, recipe: Recipe) -> list[str]:
     """Everything wrong with a recipe against the VOD, the layout and the chat (empty list = fine)."""
     problems = outside_vod_problems(wd, f"recipe {recipe.moment_id}", [(sp.start, sp.end) for sp in recipe.spans])
@@ -32,6 +48,7 @@ def recipe_problems(wd: WorkDir, recipe: Recipe) -> list[str]:
             lay = None
         if lay is not None and lay.scene == "content_only":
             problems.append(ZOOM_WITHOUT_CAMERA.format(id=recipe.moment_id))
+    problems += preference_problems(wd, recipe)
     if recipe.popups:
         known = {m.id for m in load_messages(wd.chat)}
         problems += [f"recipe {recipe.moment_id}: popup, unknown chat message {p.comment_id} "
