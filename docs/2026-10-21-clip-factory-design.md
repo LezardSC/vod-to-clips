@@ -109,7 +109,6 @@ Flow:
 4. Only validated moments are edited.
 5. Delivery to `d:/clips/<VOD date>/` *(Claude's call, proposed and not contested)*: MP4 files + one text file per clip with title and suggested post description.
 6. *(2026-10-27)* A second review round on the finished clips (step 9 below).
-7. *(2026-11-02)* **Preferences** set in the app (subtitle look, cam side and height, zooms, cuts, pop-ups, hook) apply to every clip edited afterwards: see `docs/2026-11-02-preferences-design.md`.
 
 ## 8. Architecture
 
@@ -153,7 +152,6 @@ Principle: **scripts for everything mechanical, agents only where judgment is ne
 ### Step 6 — Extraction (script)
 
 - Extract each validated moment with a few seconds of margin on each side.
-- *(2026-11-02)* `extract` also copies the streamer's current preferences into `<WD>/preferences.json`: every later step of the VOD (recipe, render, review rounds) follows that copy (`docs/2026-11-02-preferences-design.md`).
 
 ### Step 7 — Edit recipe (Sonnet agent)
 
@@ -165,7 +163,6 @@ Per clip, a JSON recipe:
 - hook/title shown at the start;
 - chat messages to pop up (which message, when, how long) when the clip plays off a viewer's message;
 - post title and description.
-- *(2026-11-02)* The editing preferences (`factory prefs`) override these defaults (no zooms, no cuts, dead time, number of zooms, no pop-ups, no hook); `check recipe` enforces them unless the clip's `waived` list records that the streamer explicitly asked otherwise.
 
 ### Step 8 — Render (ffmpeg script)
 

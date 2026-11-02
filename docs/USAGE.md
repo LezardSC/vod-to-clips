@@ -50,16 +50,6 @@ The new version keeps the usual file name. The old one is kept in a `previous/` 
 
 When you open a VOD you already worked on, the app asks: review the finished clips, go back to the moment preview, or start over. Starting over moves the old clips to `previous/`.
 
-## Preferences
-
-In the app, the **Preferences** button (top of the window) sets how your clips look and how they are edited, once, without asking Claude every time:
-
-- **Subtitles**: font, size, vertical position, one word at a time or groups of 2–4 words, highlight of the word being said, and the colors of the text, of the highlight and of the content's voice (a cartoon or a video you watch). The preview on the right shows the result.
-- **Layout**: face cam at the top or the bottom, and its height (Auto keeps each clip's own). Only for streams with the cam beside the content.
-- **Editing**: zooms on big reactions (on/off, strength, how many), cuts in dead time (on/off, and how long a silence must be to be cut), chat pop-ups (only with the VOD's Twitch link), the hook at the start.
-
-They apply to the clips edited from then on: a VOD keeps the preferences it was edited with, review rounds included, and finished clips never change. To give an old VOD the new look, reopen it and go back to the moment preview. If you ask Claude for something your preferences turn off ("add a zoom when I scream" with zooms off), it is done for that clip only.
-
 ## Better quality (OBS)
 
 **Separate mic track** (more reliable joke-pause detection, subtitles without the content's voices):
