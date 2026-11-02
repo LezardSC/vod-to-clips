@@ -108,7 +108,7 @@ const fr = {
   prefsSave: "Enregistrer",
   prefsPreviewCam: "Cam",
   prefsPreviewContent: "Contenu",
-  prefsSample: "Non mais c'était vraiment trop dingue",
+  prefsSample: "C'ÉTAIT VRAIMENT TROP DINGUE FRANCHEMENT",
 };
 
 const en: Record<keyof typeof fr, string> = {
@@ -219,7 +219,7 @@ const en: Record<keyof typeof fr, string> = {
   prefsSave: "Save",
   prefsPreviewCam: "Cam",
   prefsPreviewContent: "Content",
-  prefsSample: "No way that was actually insane",
+  prefsSample: "THAT WAS ACTUALLY SO INSANE HONESTLY",
 };
 
 export const dictionaries = { fr, en };

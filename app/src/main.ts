@@ -1,6 +1,5 @@
 import { DEMO, api, on, type Clip, type Done, type Failure, type Phase, type Quota, type Resume } from "./api";
 import { showDone } from "./screens/done";
-import { openPrefs } from "./screens/prefs";
 import { showProgress, type ProgressView } from "./screens/progress";
 import { showResume } from "./screens/resume";
 import { showReview, type ReviewView } from "./screens/review";
@@ -15,7 +14,6 @@ const screen = document.querySelector<HTMLElement>("#screen")!;
 const quota = document.querySelector<HTMLElement>("#quota")!;
 const langSelect = document.querySelector<HTMLSelectElement>("#lang")!;
 const banner = document.querySelector<HTMLElement>("#banner")!;
-const prefsButton = document.querySelector<HTMLButtonElement>("#prefs")!;
 
 let current: Screen | null = null;
 let progress: ProgressView | null = null;
@@ -70,7 +68,6 @@ function syncLanguageControl() {
 function applyLanguage(lang: Lang) {
   document.querySelector("#title")!.textContent = t("appTitle");
   document.querySelector("#lang-label")!.textContent = `${t("language")} `;
-  prefsButton.textContent = t("prefs");
   langSelect.value = lang;
   if (current === "vod") {
     current = null;
@@ -210,8 +207,6 @@ window.addEventListener("DOMContentLoaded", async () => {
   const startup = startupLang(stored, navigator.language);
   setLang(startup.lang);
   if (startup.save) void api.setLang(startup.lang);
-  // Opens over any screen: preferences only matter to the next VOD whose editing starts.
-  prefsButton.onclick = () => void openPrefs().catch(fail);
   langSelect.onchange = () => {
     const lang = langSelect.value === "fr" ? "fr" : "en";
     setLang(lang);
