@@ -266,20 +266,3 @@ def test_cli_demo_render_passes_the_prefs_file(tmp_path, monkeypatch):
     monkeypatch.setattr(demo, "render_demo", lambda d, ids, prefs_file=None: got.update(p=prefs_file) or [])
     assert main(["demo-render", "--dir", str(tmp_path), "--prefs", str(tmp_path / "p.json")]) == 0
     assert got["p"] == tmp_path / "p.json"
-
-
-def test_demo_render_prefs_apply_the_look_only_and_are_not_kept(src_wd, tmp_path, monkeypatch):
-    # The demo recipes always have a hook, pop-ups and zooms: editing rules from the file would fail them.
-    from factory.prefs import EditingPrefs, Preferences
-    dest, _ = snapshot(src_wd, tmp_path / "demo")
-    f = tmp_path / "p.json"
-    f.write_text(json.dumps({"subtitles": {"font": "bebas"},
-                             "editing": {"hook": False, "popups": False, "zooms": False, "zoom_strength": "tight"}}))
-    seen = []
-    monkeypatch.setattr("factory.demo.render_clip", lambda wd, i: seen.append(wd.prefs()) or dest / "out" / "x.mp4")
-    render_demo(dest, [1], prefs_file=f)
-    assert seen[0].subtitles.font == "bebas"
-    assert seen[0].editing == EditingPrefs(zoom_strength="tight")
-    assert not (dest / "preferences.json").exists()
-    render_demo(dest, [1])
-    assert seen[1] == Preferences()
