@@ -21,9 +21,7 @@ C'est une appli Windows et Linux (Ubuntu/Debian) qui pilote [Claude Code](https:
 3. **Valide les moments.** Pour chacun tu as un aperçu vidéo, une image du cadrage vertical, l'accroche proposée et un court résumé. Coche ceux à garder, et demande des changements avec tes mots : « commence le 3 dix secondes plus tôt », « sur le 2 la caméra est en bas à gauche ».
 
 4. **Récupère tes clips** dans `Vidéos/clips/<date>/` :
-   - `01_titre.mp4` : le clip ;
-   - `01_titre.txt` : un titre et une description à poster avec ;
-   - `01_titre_safezone.png` : une image de contrôle qui montre en rouge les zones couvertes par les boutons et la légende de TikTok.
+   - `01_titre.mp4` : le clip.
 
 Les clips font 90 secondes au plus, avec du contexte avant la réaction pour qu'ils se comprennent tout seuls.
 

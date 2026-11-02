@@ -76,8 +76,8 @@ def test_render_output_format(wd):
     assert abs(info.duration - 8.0) < 0.15
     assert out.parent == config.CLIPS_ROOT / "2026-10-20"
     assert out.name == "01_le-titre-test.mp4"
-    assert out.with_suffix(".txt").read_text(encoding="utf-8").startswith("Le titre test\n\nUne description.")
-    assert (out.parent / f"{out.stem}_safezone.png").exists()
+    assert [p.name for p in out.parent.iterdir() if p.is_file()] == [out.name]
+    assert (wd.dir / "render" / "1" / "safezone.png").exists()
 
 
 @pytest.mark.slow

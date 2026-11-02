@@ -21,9 +21,7 @@ It is a Windows and Linux (Ubuntu/Debian) app that drives [Claude Code](https://
 3. **Validate the moments.** For each one you get a video preview, a picture of the vertical framing, the proposed hook and a short summary. Tick the ones to keep, and ask for changes in plain words: "start 3 ten seconds earlier", "on 2 the camera is bottom left".
 
 4. **Get your clips** in `Videos/clips/<date>/`:
-   - `01_title.mp4`: the clip;
-   - `01_title.txt`: a title and description to post with it;
-   - `01_title_safezone.png`: a check image showing in red the areas TikTok's buttons and caption cover.
+   - `01_title.mp4`: the clip.
 
 Clips are 90 seconds at most, with context before the reaction so they make sense on their own.
 

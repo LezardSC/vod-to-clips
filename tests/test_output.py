@@ -30,18 +30,16 @@ def other_wd(mono_track_vod, tmp_path, wd):
 
 
 def _pub(wd, tmp_path, data, title="Le titre test", i=1):
-    video, png = tmp_path / "clip.mp4", tmp_path / "safezone.png"
+    video = tmp_path / "clip.mp4"
     video.write_bytes(data)
-    png.write_bytes(b"png" + data)
-    return publish(wd, i, video, png, _recipe(title))
+    return publish(wd, i, video, _recipe(title))
 
 
 def test_publish_first_time_writes_current_files(wd, tmp_path):
     out = _pub(wd, tmp_path, b"one")
     assert out == wd.output_dir / "01_le-titre-test.mp4"
     assert out.read_bytes() == b"one"
-    assert out.with_suffix(".txt").read_text(encoding="utf-8") == "Le titre test\n\nUne description. #test\n"
-    assert (wd.output_dir / "01_le-titre-test_safezone.png").exists()
+    assert [p.name for p in wd.output_dir.iterdir()] == [out.name]  # no .txt, no safe-zone image
     assert load_rendered(wd).clips[1].mp4 == str(out)
     assert not (wd.output_dir / "previous").exists()
 
@@ -51,8 +49,6 @@ def test_publish_again_moves_old_version_to_previous(wd, tmp_path):
     _pub(wd, tmp_path, b"two")
     prev = wd.output_dir / "previous"
     assert (prev / "01_le-titre-test.v1.mp4").read_bytes() == b"one"
-    assert (prev / "01_le-titre-test.v1.txt").exists()
-    assert (prev / "01_le-titre-test.v1_safezone.png").read_bytes() == b"pngone"
     out = _pub(wd, tmp_path, b"three")
     assert (prev / "01_le-titre-test.v2.mp4").read_bytes() == b"two"
     assert out.read_bytes() == b"three"
