@@ -25,6 +25,8 @@ export default defineConfig(() => ({
           port: 1421,
         }
       : undefined,
+    // The Preferences preview loads the subtitle fonts from ../factory/fonts.
+    fs: { allow: [".."] },
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],
