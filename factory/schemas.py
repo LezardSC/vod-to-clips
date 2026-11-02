@@ -203,10 +203,10 @@ def load_json(model: type[T], path: Path) -> T:
 
 
 class ClipFiles(_M):
-    """The files of one published clip; `recipe`/`subs` are the snapshot taken when it was published."""
+    """The published clip; `recipe`/`subs` are the snapshot taken when it was published.
+    Records written before 0.4.1 also hold `txt` and `safezone` (no longer published): ignored."""
+    model_config = ConfigDict(extra="ignore")
     mp4: str
-    txt: str
-    safezone: str
     recipe: dict | None = None
     subs: dict | None = None
 

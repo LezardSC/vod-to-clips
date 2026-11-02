@@ -21,10 +21,9 @@ def _pub(wd, tmp_path, i, title, data=b"x", end=9.0):
                                           post_description=f"Desc {title}"))
     wd.recipe(i).parent.mkdir(parents=True, exist_ok=True)
     wd.recipe(i).write_text(r.model_dump_json(), encoding="utf-8")
-    video, png = tmp_path / "clip.mp4", tmp_path / "sz.png"
+    video = tmp_path / "clip.mp4"
     video.write_bytes(data)
-    png.write_bytes(b"png")
-    return publish(wd, i, video, png, r)
+    return publish(wd, i, video, r)
 
 
 def _run(wd, tmp_path, *args):
@@ -67,9 +66,7 @@ def test_retitle_renames_and_versions(wd, tmp_path, capsys):
     assert capsys.readouterr().out.strip() == f"clip 1: {wd.output_dir / '01_b.mp4'}"
     assert (wd.output_dir / "01_b.mp4").read_bytes() == b"old"
     assert (wd.output_dir / "previous" / "01_a.v1.mp4").read_bytes() == b"old"
-    assert (wd.output_dir / "previous" / "01_a.v1.txt").read_text(encoding="utf-8").startswith("A\n")
-    assert (wd.output_dir / "01_b.txt").read_text(encoding="utf-8").startswith("B\n")
-    assert (wd.output_dir / "01_b_safezone.png").exists() and not (wd.output_dir / "01_a.mp4").exists()
+    assert not (wd.output_dir / "01_a.mp4").exists()
     assert load_rendered(wd).clips[1].recipe["post_title"] == "B"
 
 

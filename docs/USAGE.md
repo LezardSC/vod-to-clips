@@ -38,9 +38,7 @@ Then in Claude Code:
 2. **Validation page** in your browser: a video preview, the image of the vertical render and the proposed hook for each moment.
 3. **You answer in Claude**, in plain words: "keep 1, 3 and 5; start 3 ten seconds earlier; on 2 the camera is bottom left".
 4. **Finished clips** in `d:/clips/<date>/`:
-   - `01_title.mp4`: the clip;
-   - `01_title.txt`: the title and description to post;
-   - `01_title_safezone.png`: a check image showing in red the areas TikTok covers.
+   - `01_title.mp4`: the clip.
 
 ## Fixing a finished clip
 

@@ -100,7 +100,7 @@ If a render fails, route the error (once per id) and render again: a recipe erro
 
 ## 7. Report
 
-Give the output folder (the folder of the rendered files), one line per clip (file name, duration, title), the subtitle fixes and censored words reported by `subtitle-checker`, and mention that each clip has a `.txt` with the title and description to post, and a `_safezone.png` showing that nothing important sits under TikTok's buttons. Ask the user for feedback on the clips.
+Give the output folder (the folder of the rendered files), one line per clip (file name, duration, title), the subtitle fixes and censored words reported by `subtitle-checker`. Ask the user for feedback on the clips.
 
 ## 8. Review finished clips
 
@@ -145,7 +145,7 @@ uv run python -m factory diff "<vod>" <id>
 
 It lists every change of the recipe and subtitles since the clip's last render. Each line must come from a request of this round (the subtitle edits `prune-subs` removed and the range-mode fixes on added seconds belong to the span change that caused them). Undo any other change (put back the old value it shows) and run `diff` again, before rendering. `no snapshot: rendered before 0.2.1` means there is nothing to compare with: check against the recipe you read before the round instead.
 
-**6. Reply and render.** For each clip whose only changes this round are its title or description (no other `diff` line), apply them to its files now, without a render (it renames the clip's files and rewrites its `.txt`; *GUI mode*: it is one of the factory commands this skill gives, so run it yourself); a re-rendered clip takes the new title by itself:
+**6. Reply and render.** For each clip whose only changes this round are its title or description (no other `diff` line), apply them to its files now, without a render (it renames the clip's file; *GUI mode*: it is one of the factory commands this skill gives, so run it yourself); a re-rendered clip takes the new title by itself:
 
 ```bash
 uv run python -m factory retitle "<vod>" <id>

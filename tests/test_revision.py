@@ -67,7 +67,7 @@ def test_subs_censor_drop_and_none():
 def _record(wd, **kw):
     mp4 = wd.dir / "c.mp4"
     mp4.write_bytes(b"x")
-    save_rendered(wd, RenderedClips(clips={1: ClipFiles(mp4=str(mp4), txt="t", safezone="s", **kw)}))
+    save_rendered(wd, RenderedClips(clips={1: ClipFiles(mp4=str(mp4), **kw)}))
 
 
 def test_diff_without_snapshot_says_so(wd, capsys):  # noqa: F811

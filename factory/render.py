@@ -290,8 +290,9 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
     except FfmpegError as e:
         raise RenderError(tr(f"ffmpeg a échoué pour le clip {moment_id} : {e.stderr}",
                                   f"ffmpeg failed for clip {moment_id}: {e.stderr}")) from e
-    safezone = _safezone(out, recipe.total() / 2, tmp / "safezone.png")
-    return publish(wd, moment_id, out, safezone, recipe)
+    # Kept in the work dir only, for the agents (render/<id>/safezone.png): not published.
+    _safezone(out, recipe.total() / 2, tmp / "safezone.png")
+    return publish(wd, moment_id, out, recipe)
 
 
 def still(vod: Path, layout: Layout, t: float, out: Path, layout_prefs: LayoutPrefs = LayoutPrefs()) -> Path:
