@@ -1,3 +1,4 @@
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({ test: { include: ["src/**/*.test.ts"] } });
+// fs.allow: the Preferences preview imports the subtitle fonts from ../factory/fonts.
+export default defineConfig({ server: { fs: { allow: [".."] } }, test: { include: ["src/**/*.test.ts"] } });
