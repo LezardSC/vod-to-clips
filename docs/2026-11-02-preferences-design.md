@@ -1,7 +1,7 @@
 # Preferences (0.4.0, step 1) — Design
 
 Date: 2026-11-02
-Status: draft, awaiting the streamer's approval (reviewed by a builder check, 2026-11-02)
+Status: approved by the streamer (2026-11-02); implemented on branch `feat/preferences`
 Parent spec: `docs/2026-10-21-clip-factory-design.md` (update its sections 7–8 when this ships).
 
 ## 1. Intent
