@@ -64,6 +64,7 @@ dialog.prefs .tabs { display: flex; gap: 0.25rem; margin-bottom: 0.5rem; }
 dialog.prefs .tabs .current { font-weight: bold; }
 dialog.prefs .row { margin: 0.5rem 0; }
 dialog.prefs .row label { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+dialog.prefs .error { color: #b00020; font-size: 0.9rem; margin: 0.5rem 0 0; }
 dialog.prefs .hint { font-size: 0.8rem; color: #555; margin: 0.15rem 0 0; }
 dialog.prefs .colors { display: inline-flex; gap: 0.2rem; align-items: center; }
 dialog.prefs .swatch { width: 1.1rem; height: 1.1rem; padding: 0; border: 1px solid #999; }

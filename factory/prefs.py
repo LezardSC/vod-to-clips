@@ -116,7 +116,8 @@ class SubMetrics(NamedTuple):
 def sub_metrics(p: SubtitlePrefs) -> SubMetrics:
     """What the subtitle settings mean for the render; the defaults give today's constants."""
     font = config.SUB_FONTS[p.font]
-    line_h = round(120 * p.size / 100)
+    # 120 px at 100 %, or the font's own line height (its libass size) when that is taller (Poppins, Bangers).
+    line_h = round(max(120, font.ass_size) * p.size / 100)
     y = min(max(p.y, config.SAFE_TOP_Y + line_h), config.SAFE_BOTTOM_Y - 10)
     return SubMetrics(family=font.family, ass_size=round(font.ass_size * p.size / 100),
                       max_chars=max(8, math.floor(font.max_chars * 100 / p.size)),
