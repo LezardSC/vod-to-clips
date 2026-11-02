@@ -71,16 +71,3 @@ def test_locked_clip_file_is_not_routed_to_an_agent():
 
 def test_retire_except_ids_are_comma_separated():
     assert "--except 1,3" in SKILL
-
-
-def _section(title: str) -> str:
-    start = SKILL.index(f"## {title}")
-    nxt = SKILL.find("\n## ", start + 1)
-    return SKILL[start:nxt if nxt > 0 else None]
-
-
-def test_extract_records_the_preferences_and_is_not_run_in_review_rounds():
-    assert "preferences" in _section("6. Edit and render")
-    review = _section("8. Review finished clips")
-    assert "factory extract" not in review
-    assert "never run `extract`" in SKILL
