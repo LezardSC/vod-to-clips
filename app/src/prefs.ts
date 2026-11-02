@@ -87,6 +87,10 @@ export const OUT_H = 1920;
 export const SAFE_TOP_Y = 160;
 export const SAFE_BOTTOM_Y = 1480;
 export const SUB_X = 500;
+export const SUB_OUTLINE = 6;
+const SAFE_LEFT_X = 40;
+const SAFE_RIGHT_X = 940;
+const SAFE_RIGHT_Y = 820;
 
 const HEX = /^#[0-9A-F]{6}$/;
 const isInt = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
@@ -157,6 +161,16 @@ export function subLine(s: SubtitlePrefs): { cssPx: number; y: number } {
   const lineH = bandHeight(s);
   const y = Math.min(Math.max(s.y, SAFE_TOP_Y + lineH), SAFE_BOTTOM_Y - 10);
   return { cssPx: Math.round((font.assSize * s.size) / 100) / font.lineEm, y };
+}
+
+/** The factory shrinks a line too wide for the screen, or below the top of TikTok's buttons too wide to stay
+ * left of them (factory.subtitles._fit_tag): the scale (1 = unchanged) for a line `textWidth` wide (output
+ * pixels, outline excluded) whose bottom is at `y`. */
+export function fitScale(textWidth: number, y: number): number {
+  let half = SUB_X - SAFE_LEFT_X;
+  if (y > SAFE_RIGHT_Y) half = Math.min(half, SAFE_RIGHT_X - SUB_X);
+  const width = textWidth + 2 * SUB_OUTLINE;
+  return width <= 2 * half ? 1 : Math.floor((2 * half * 100) / width) / 100;
 }
 
 /** How the factory cuts the words into lines (factory.prefs.sub_metrics): at most `maxWords` words and

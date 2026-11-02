@@ -9,6 +9,7 @@ import {
   OUT_H,
   OUT_W,
   SUB_X,
+  fitScale,
   type Prefs,
   copyPrefs,
   lineLimits,
@@ -97,6 +98,16 @@ export function renderPreview(box: HTMLElement, p: Prefs, tick = 0): void {
   sub.style.transform = "translateX(-50%)";
   sub.style.bottom = `${((OUT_H - y) / OUT_H) * 100}%`;
   sub.style.color = s.text_color;
+  // A line too wide is shown smaller, as in the render (needs a canvas: no shrink where there is none).
+  const ctx = document.createElement("canvas").getContext?.("2d") ?? null;
+  if (ctx) {
+    ctx.font = `${cssPx}px "${font.family}"`;
+    const k = fitScale(ctx.measureText(line.map((w) => w.word).join(" ")).width, y);
+    if (k < 1) {
+      sub.style.transform = `translateX(-50%) scale(${k})`;
+      sub.style.transformOrigin = "50% 100%";
+    }
+  }
   for (const [i, w] of line.entries()) {
     if (i) sub.append(" ");
     const voice = w.content ? s.content_color : s.highlight_color;
@@ -111,6 +122,15 @@ export function renderPreview(box: HTMLElement, p: Prefs, tick = 0): void {
     } else sub.append(w.word);
   }
   box.replaceChildren(cam, content, sub);
+}
+
+const fontFace = (key: string) => `"${(FONTS.find((f) => f.key === key) ?? FONTS[0]).family}", sans-serif`;
+
+/** Each font name in its own face (the fonts are loaded for the preview). Where the OS draws the option list
+ * natively and ignores this, the list simply stays in the app's font. */
+function fontSelect(s: HTMLSelectElement): HTMLSelectElement {
+  for (const o of Array.from(s.options)) o.style.fontFamily = fontFace(o.value);
+  return s;
 }
 
 /** The form, bound to `prefs` (edited in place). Returns a `tick` for the preview's animation. */
@@ -183,9 +203,10 @@ export function buildPrefs(
   // Subtitles
   const subs = el("section", "tab");
   const yControl = range("subtitles.y", "int", 0, OUT_H, 1) as HTMLInputElement;
+  const fontControl = fontSelect(select("subtitles.font", "text", FONTS.map((f) => [f.key, f.label])));
   const wordsRow = label("prefsWords", select("subtitles.words", "int", [["2", "2"], ["3", "3"], ["4", "4"]]));
   subs.append(
-    label("prefsFont", select("subtitles.font", "text", FONTS.map((f) => [f.key, f.label]))),
+    label("prefsFont", fontControl),
     label("prefsSize", range("subtitles.size", "int", LIMITS.size.min, LIMITS.size.max, LIMITS.size.step)),
     label("prefsPosition", yControl, "prefsPositionHint"),
     label("prefsMode", select("subtitles.mode", "text", [["one", t("prefsModeOne")], ["group", t("prefsModeGroup")]])),
@@ -269,6 +290,7 @@ export function buildPrefs(
     yControl.max = String(OUT_H - r.min);
     yControl.value = String(OUT_H - subLine(state.subtitles).y);
     wordsRow.hidden = state.subtitles.mode === "one";
+    fontControl.style.fontFamily = fontFace(state.subtitles.font); // the closed select shows the chosen font
     renderPreview(preview, state, frame);
   };
   const read = (f: Field) => {

@@ -118,6 +118,15 @@ describe("preview", () => {
     expect(sub.querySelector(".hl")).not.toBeNull();
   });
 
+  it("lists each font name in its own face", () => {
+    const { root } = mount();
+    const sel = field(root, "subtitles.font") as HTMLSelectElement;
+    expect(sel.querySelector<HTMLOptionElement>('option[value="bebas"]')!.style.fontFamily).toContain("Bebas Neue");
+    expect(sel.style.fontFamily).toContain("Anton");
+    setField(root, "subtitles.font", "poppins");
+    expect(sel.style.fontFamily).toContain("Poppins");
+  });
+
   it("shows one word at a time in one-word mode", () => {
     const p = copyPrefs(DEFAULTS);
     p.subtitles.mode = "one";
