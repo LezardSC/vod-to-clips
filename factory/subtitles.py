@@ -27,33 +27,6 @@ class _Cue(NamedTuple):
     streamer: bool
 
 
-@lru_cache(maxsize=None)
-def _pil_font(key: str, ass_size: int):
-    """The Pillow font drawn like libass draws `ass_size` (libass sizes by OS/2 win ascent + descent, not by em)."""
-    from PIL import ImageFont
-    font = config.SUB_FONTS[key]
-    return ImageFont.truetype(str(font.file), round(ass_size / font.line_em))
-
-
-def line_width(key: str, ass_size: int, text: str) -> float:
-    """Width in output pixels of `text` in subtitle font `key` at libass size `ass_size` (outline excluded)."""
-    return _pil_font(key, ass_size).getlength(text)
-
-
-def _fit_tag(key: str, ass_size: int, text: str, y: int) -> str:
-    """`\\fscx..\\fscy..` shrinking a line too wide for the screen (a long word in a wide font at a big size),
-    or "" when it fits. Below the top of TikTok's buttons the line must also stay left of them."""
-    x = config.SUB_POS[0]
-    half = x - config.SAFE_LEFT_X
-    if y > config.SAFE_RIGHT_Y:
-        half = min(half, config.SAFE_RIGHT_X - x)
-    width = line_width(key, ass_size, text) + 2 * config.SUB_OUTLINE
-    if width <= 2 * half:
-        return ""
-    pct = int(2 * half * 100 // width)
-    return f"\\fscx{pct}\\fscy{pct}"
-
-
 def _ass_color(hex_rgb: str) -> str:
     r, g, b = hex_rgb[1:3], hex_rgb[3:5], hex_rgb[5:7]
     return f"&H00{b}{g}{r}&".upper()
@@ -213,14 +186,11 @@ def write_ass(shown: list[Word], spans: list[Span], out: Path, edits: SubtitleEd
     x, y = config.SUB_POS[0], m.y
     events = []
 
-    fit = ""
-
     def event(start: float, stop: float, text: str) -> None:
         events.append(f"Dialogue: 0,{_ts(start)},{_ts(max(stop, start + 0.05))},Sub,,0,0,0,,"
-                      f"{{\\an2\\pos({x},{y}){fit}}}{text}")
+                      f"{{\\an2\\pos({x},{y})}}{text}")
 
     for line in _lines(mapped, m.max_words, m.max_chars):
-        fit = _fit_tag(prefs.font, m.ass_size, " ".join(c.text for c in line), y)
         if not prefs.highlight:
             text = " ".join(c.text for c in line)
             if not line[0].streamer:  # a line never mixes the two voices (_lines splits on a change)

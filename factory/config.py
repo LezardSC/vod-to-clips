@@ -72,17 +72,16 @@ class SubFont(NamedTuple):
     family: str
     ass_size: int
     max_chars: int
-    line_em: float  # libass's line height in em (OS/2 win ascent + descent): turns ass_size into a font size
 
 
 SUB_FONTS: dict[str, SubFont] = {
-    "anton": SubFont(SUB_FONT, SUB_FONT_NAME, SUB_SIZE, 22, 1.7334),
+    "anton": SubFont(SUB_FONT, SUB_FONT_NAME, SUB_SIZE, 22),
     # Sized so capitals are as tall as Anton's at 104 (tests/test_fonts.py checks the calibration).
-    "bebas": SubFont(FONTS_DIR / "BebasNeue-Regular.ttf", "Bebas Neue", 98, 21, 1.3),
-    "montserrat": SubFont(FONTS_DIR / "Montserrat-Black.ttf", "Montserrat Black", 114, 11, 1.562),
-    "poppins": SubFont(FONTS_DIR / "Poppins-ExtraBold.ttf", "Poppins ExtraBold", 128, 12, 1.762),
-    "bangers": SubFont(FONTS_DIR / "Bangers-Regular.ttf", "Bangers", 123, 21, 1.757),
-    "luckiest": SubFont(FONTS_DIR / "LuckiestGuy-Regular.ttf", "Luckiest Guy", 88, 14, 1.2256),
+    "bebas": SubFont(FONTS_DIR / "BebasNeue-Regular.ttf", "Bebas Neue", 98, 21),
+    "montserrat": SubFont(FONTS_DIR / "Montserrat-Black.ttf", "Montserrat Black", 114, 11),
+    "poppins": SubFont(FONTS_DIR / "Poppins-ExtraBold.ttf", "Poppins ExtraBold", 128, 12),
+    "bangers": SubFont(FONTS_DIR / "Bangers-Regular.ttf", "Bangers", 123, 21),
+    "luckiest": SubFont(FONTS_DIR / "LuckiestGuy-Regular.ttf", "Luckiest Guy", 88, 14),
 }
 SUB_POS = (500, 820)  # bottom of the line: its middle sits at 60 % of the height from the bottom
 # Band the subtitle line can cover (text is bottom-anchored at SUB_POS): nothing else may be drawn there.

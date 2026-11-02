@@ -75,10 +75,3 @@ def test_app_preview_uses_the_same_font_numbers(key, font):
     assert (m.group(1), int(m.group(2))) == (font.family, font.ass_size)
     assert abs(float(m.group(3)) - (os2.usWinAscent + os2.usWinDescent) / t["head"].unitsPerEm) < 0.001
     assert f"/{font.file.name}?url" in ts
-
-
-@pytest.mark.parametrize("key,font", FONTS)
-def test_line_em_matches_the_file(key, font):
-    t = TTFont(font.file)
-    os2 = t["OS/2"]
-    assert abs(font.line_em - (os2.usWinAscent + os2.usWinDescent) / t["head"].unitsPerEm) < 0.001
