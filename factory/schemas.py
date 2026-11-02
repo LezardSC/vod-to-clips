@@ -134,8 +134,6 @@ class Recipe(_M):
     popups: list[ChatPopup] = []
     post_title: str
     post_description: str
-    # Preference rules the streamer explicitly asked to break for this clip (docs/2026-11-02-preferences-design.md §5).
-    waived: list[Literal["zooms", "cuts", "popups", "hook"]] = []
 
     def total(self) -> float:
         return sum(s.end - s.start for s in self.spans)
@@ -158,8 +156,6 @@ class Recipe(_M):
         for p in self.popups:
             if not self._inside(p.at):
                 raise ValueError(f"popup {p.comment_id} at {p.at} is not inside a kept span")
-        if len(set(self.waived)) != len(self.waived):
-            raise ValueError("waived: each rule at most once")
         return self
 
 
