@@ -384,3 +384,41 @@ def test_failed_render_keeps_current_clip(wd, monkeypatch):
         render_clip(wd, 1)
     assert first.exists()
     assert not (wd.output_dir / "previous").exists()
+
+
+def test_overlays_stay_out_of_bottom_cam_band():
+    from factory.geometry import compose
+    from factory.prefs import LayoutPrefs
+    from factory.placement import place_fit
+    from factory.render import overlay_bounds
+    comp = compose(LAYOUT, LayoutPrefs(cam_side="bottom"))
+    top, bottom, hook_pref, popup_pref = overlay_bounds(comp)
+    assert bottom <= comp.cam_y
+    for h in (80, 400, 1200):
+        y, scale = place_fit(h, hook_pref, [config.SUB_BAND], top, bottom)
+        assert y + h * scale <= comp.cam_y
+    d = compose(LAYOUT)
+    assert overlay_bounds(d) == (max(d.cam_out_h, config.SAFE_TOP_Y), config.SAFE_BOTTOM_Y,
+                                 max(d.cam_out_h + 60, config.SAFE_TOP_Y), d.cam_out_h + 40)
+
+
+def test_filter_stacks_cam_below_content():
+    from factory.geometry import compose
+    from factory.prefs import LayoutPrefs
+    from factory.render import _compose_filter
+    assert "[cv][base0]vstack" in _compose_filter(compose(LAYOUT), "vc", [])
+    assert "[base0][cv]vstack" in _compose_filter(compose(LAYOUT, LayoutPrefs(cam_side="bottom")), "vc", [])
+
+
+@pytest.mark.slow
+def test_render_with_bottom_cam_and_preferences(wd, popup_id):
+    from factory.prefs import EditingPrefs, LayoutPrefs, Preferences, SubtitlePrefs
+    p = Preferences(subtitles=SubtitlePrefs(font="bebas", mode="one", y=1100),
+                    layout=LayoutPrefs(cam_side="bottom", cam_height=30), editing=EditingPrefs(zoom_strength="tight"))
+    wd.preferences.write_text(p.model_dump_json())
+    write_recipe(wd, zooms=[{"start": 2.0, "end": 4.0}], popups=[{"comment_id": popup_id, "at": 5.0}])
+    out = render_clip(wd, 1)
+    assert (probe(out).width, probe(out).height) == (1080, 1920)
+    graph = (wd.dir / "render" / "1" / "graph.txt").read_text()
+    assert "[base0][cv]vstack" in graph
+    assert "Bebas Neue" in (wd.dir / "render" / "1" / "subs.ass").read_text(encoding="utf-8")

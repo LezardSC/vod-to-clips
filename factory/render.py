@@ -15,7 +15,7 @@ from .output import publish
 from .geometry import Composition, compose, content_zoom_crop, out_time, zoom_crop
 from .paths import WorkDir
 from .placement import hook_x, place_fit
-from .prefs import sub_metrics
+from .prefs import LayoutPrefs, sub_metrics
 from .schemas import Box, Layout, MomentList, Recipe, Span, SubtitleEdits, load_json
 from .subtitles import clip_words, speakers_for, write_ass
 
@@ -56,7 +56,7 @@ def _zoom_overlay(split: str, base: str, zoom: str, box: Box, h: int, enable: st
 
 
 def _compose_filter(comp: Composition, src: str, zooms: list[tuple[float, float]],
-                    content_zooms: list[tuple[float, float, Box]] = ()) -> str:
+                    content_zooms: list[tuple[float, float, Box]] = (), zoom_strength: str = "normal") -> str:
     """Filter chain from label `src` to [st] (1080x1920).
 
     `zooms` cut to the streamer (cam full screen, or a tight crop on the face in a facecam scene);
@@ -87,16 +87,25 @@ def _compose_filter(comp: Composition, src: str, zooms: list[tuple[float, float]
         parts += _zoom_overlay(next(it), base, f"cz{i}", z, out.h, _zoom_expr([(a, b)]), f"base{i + 1}")
         base = f"base{i + 1}"
     if has_cam:
-        parts.append(f"[cv][{base}]vstack=2[stack]")
+        pair = f"[{base}][cv]" if comp.cam_y else f"[cv][{base}]"
+        parts.append(f"{pair}vstack=2[stack]")
         base = "stack"
     if not zooms:
         parts.append(f"[{base}]null[st]")
         return norm + ";".join(parts)
     # A face zoom: the streamer is what matters, so the cam takes the whole screen, cut in and out instantly
     # (in a facecam scene: a tighter crop on the face).
-    z = zoom_crop(comp)
+    z = zoom_crop(comp, zoom_strength)
     parts += _zoom_overlay(next(it), base, "zv", z, config.OUT_H, _zoom_expr(zooms), "st")
     return norm + ";".join(parts)
+
+
+def overlay_bounds(comp: Composition) -> tuple[int, int, int, int]:
+    """(top, bottom, hook preferred y, pop-up preferred y): the hook and the chat pop-ups stay over the content,
+    inside the safe zone, never on the cam band (at the top or the bottom)."""
+    area = comp.content_out
+    top = max(area.y, config.SAFE_TOP_Y)
+    return top, min(area.bottom, config.SAFE_BOTTOM_Y), max(area.y + 60, config.SAFE_TOP_Y), area.y + 40
 
 
 def _hook_png(text: str, out: Path) -> Image.Image:
@@ -218,7 +227,7 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
     tmp = wd.dir / "render" / str(moment_id)
     tmp.mkdir(parents=True, exist_ok=True)
     prefs = wd.prefs()
-    comp = compose(lay)
+    comp = compose(lay, prefs.layout)
     try:
         ass = write_ass(clip_words(wd, spans), spans, tmp / "subs.ass", edits, speakers_for(wd, moment.speakers),
                         language=wd.language(), prefs=prefs.subtitles)
@@ -232,17 +241,17 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
     inputs = ["-i", str(wd.extract(moment_id))]
     graph = cut_lines(spans, x0)
     graph.append(f"[vc0]fps={config.OUT_FPS}[vc]")
-    graph.append(_compose_filter(comp, "vc", zooms, content_zooms))
+    graph.append(_compose_filter(comp, "vc", zooms, content_zooms, prefs.editing.zoom_strength))
 
     last, idx = "st", 1
     # Subtitles have priority: the hook and the pop-ups are sized first, then moved clear of their band.
-    top = max(comp.cam_out_h, config.SAFE_TOP_Y)
+    top, bottom, hook_pref, popup_pref = overlay_bounds(comp)
     taken = [sub_metrics(prefs.subtitles).band]
     hook_box = None
     if recipe.hook.strip():
         png = tmp / "hook.png"
         img = _hook_png(recipe.hook, png)
-        hook_y, scale = place_fit(img.height, max(comp.cam_out_h + 60, config.SAFE_TOP_Y), taken, top)
+        hook_y, scale = place_fit(img.height, hook_pref, taken, top, bottom)
         hook_w, hook_h = _fit_png(img, png, scale, config.HOOK_MAX_W)
         hook_box = (hook_y, hook_y + hook_h)
         inputs += ["-i", str(png)]
@@ -258,7 +267,7 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
         if hook_box and at < recipe.hook_duration:
             busy.append(hook_box)
         busy += [band for s0, s1, band in shown if at < s1 and s0 < at + p.duration]
-        y, scale = place_fit(img.height, comp.cam_out_h + 40, busy, top)
+        y, scale = place_fit(img.height, popup_pref, busy, top, bottom)
         _, ph = _fit_png(img, png, scale)
         shown.append((at, at + p.duration, (y, y + ph)))
         inputs += popup_input(png, p.duration)
@@ -285,7 +294,7 @@ def render_clip(wd: WorkDir, moment_id: int) -> Path:
     return publish(wd, moment_id, out, safezone, recipe)
 
 
-def still(vod: Path, layout: Layout, t: float, out: Path) -> Path:
-    graph = _compose_filter(compose(layout), "0:v", [])
+def still(vod: Path, layout: Layout, t: float, out: Path, layout_prefs: LayoutPrefs = LayoutPrefs()) -> Path:
+    graph = _compose_filter(compose(layout, layout_prefs), "0:v", [])
     ffmpeg("-ss", f"{t:.3f}", "-i", vod, "-frames:v", "1", "-filter_complex", graph, "-map", "[st]", out)
     return out

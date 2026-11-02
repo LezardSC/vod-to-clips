@@ -155,3 +155,63 @@ def test_parse_clip_time_formats():
     assert parse_clip_time("12") == 12 and parse_clip_time("0:12.5") == 12.5 and parse_clip_time("1:02:03") == 3723
     with pytest.raises(ValueError):
         parse_clip_time("12s")
+
+
+# --- Preferences: cam side, cam height, zoom strength ---
+
+from factory.config import OUT_H, OUT_W  # noqa: E402
+from factory.geometry import zoom_crop  # noqa: E402
+from factory.prefs import LayoutPrefs  # noqa: E402
+
+
+def inside(inner: Box, outer: Box) -> bool:
+    return outer.x <= inner.x and outer.y <= inner.y and inner.right <= outer.right and inner.bottom <= outer.bottom
+
+
+def test_default_prefs_unchanged():
+    lay = layout_b()
+    c = compose(lay, LayoutPrefs())
+    assert c == compose(lay)
+    assert c.cam_out_h == 622 and c.cam_y == 0 and c.cam_crop == CAM and c.cam_src == CAM
+    assert c.content_out == Box(x=0, y=622, w=OUT_W, h=OUT_H - 622)
+
+
+def test_cam_bottom():
+    c = compose(layout_b(), LayoutPrefs(cam_side="bottom"))
+    assert c.content_out.y == 0 and c.cam_y == OUT_H - c.cam_out_h and c.content_out.h == c.cam_y
+
+
+@pytest.mark.parametrize("pct", [25, 45])
+def test_fixed_cam_height_crops_around_the_face(pct):
+    lay = layout_b()
+    c = compose(lay, LayoutPrefs(cam_height=pct))
+    assert c.cam_out_h == int(round(OUT_H * pct / 100 / 2)) * 2
+    assert abs(c.cam_crop.w / c.cam_crop.h - OUT_W / c.cam_out_h) / (OUT_W / c.cam_out_h) < 0.01
+    assert inside(c.cam_crop, CAM)
+    face = lay.face
+    assert c.cam_crop.x <= face.x + face.w / 2 <= c.cam_crop.right
+    assert c.cam_crop.y <= face.y + face.h / 2 <= c.cam_crop.bottom
+    f = c.face_in_cam
+    assert (f.x, f.y) == (face.x - c.cam_crop.x, face.y - c.cam_crop.y)
+
+
+def test_layout_prefs_ignored_without_cam():
+    p = LayoutPrefs(cam_side="bottom", cam_height=40)
+    facecam = Layout(moment_id=1, scene="facecam", face=Box(x=900, y=300, w=150, h=200),
+                     content=Box(x=0, y=0, w=1920, h=1080), confidence=1)
+    only = Layout(moment_id=1, scene="content_only", content=Box(x=0, y=0, w=1920, h=1080), confidence=0)
+    for lay in (facecam, only):
+        assert compose(lay, p) == compose(lay)
+
+
+def test_tight_zoom_is_smaller_and_holds_the_face():
+    facecam = Layout(moment_id=1, scene="facecam", face=Box(x=900, y=300, w=150, h=300),
+                     content=Box(x=0, y=0, w=1920, h=1080), confidence=1)
+    for lay in (layout_b(), facecam):
+        c = compose(lay)
+        normal, tight = zoom_crop(c), zoom_crop(c, "tight")
+        assert tight.h < normal.h and tight.w < normal.w
+        assert abs(tight.w / tight.h - OUT_W / OUT_H) < 0.01
+        f = lay.face
+        assert tight.x <= f.x + f.w / 2 <= tight.right and tight.y <= f.y + f.h / 2 <= tight.bottom
+    assert inside(zoom_crop(compose(layout_b()), "tight"), CAM)

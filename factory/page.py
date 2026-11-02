@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypedDict
 
-from . import prepare
+from . import prefs, prepare
 from .lang import lang, tr
 from .media import ffmpeg
 from .paths import WorkDir, native_path, open_path
@@ -105,6 +105,7 @@ def collect(wd: WorkDir, progress: Callable[[int, int], None] | None = None) -> 
     (root / "stills").mkdir(exist_ok=True)
     offset = _twitch_offset(wd)
     items = []
+    layout_prefs = prefs.current().layout
     for n, m in enumerate(ml.moments, 1):
         if progress:
             progress(n, len(ml.moments))
@@ -118,9 +119,11 @@ def collect(wd: WorkDir, progress: Callable[[int, int], None] | None = None) -> 
         png = dbg_out = None
         if lay:
             png = root / "stills" / f"{m.id}.png"
-            key = {**window, "layout": hashlib.sha256(lay_path.read_bytes()).hexdigest()}
+            # Editing has not started: the still shows the preferences set now (cam side and height).
+            key = {**window, "layout": hashlib.sha256(lay_path.read_bytes()).hexdigest(),
+                   "prefs": layout_prefs.model_dump()}
             if not _fresh(png, key):
-                still(wd.vod, lay, (m.start + m.end) / 2, png)
+                still(wd.vod, lay, (m.start + m.end) / 2, png, layout_prefs)
                 _stamp(png, key)
             dbg = wd.layout_debug(m.id)
             if dbg.exists():
