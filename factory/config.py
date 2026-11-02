@@ -54,8 +54,8 @@ SAFE_RIGHT_X, SAFE_RIGHT_Y = 940, 820
 SAFE_LEFT_X = 40
 SAFE_TOP_Y = 160
 
-# Bundled fonts (factory/fonts, OFL or Apache 2.0), the same on every OS: Anton for hooks and default subtitles
-# (SUB_FONTS: the subtitle fonts the streamer can choose), Liberation Sans (Arial's metrics) for chat bubbles.
+# Bundled OFL fonts (factory/fonts), the same on every OS: Anton for subtitles and hooks, Liberation Sans
+# (Arial's metrics) for chat bubbles.
 FONTS_DIR = Path(os.environ["FACTORY_FONTS"]) if os.environ.get("FACTORY_FONTS") else (
     Path(__file__).resolve().parent / "fonts")
 SUB_FONT = FONTS_DIR / "Anton-Regular.ttf"
@@ -76,12 +76,6 @@ class SubFont(NamedTuple):
 
 SUB_FONTS: dict[str, SubFont] = {
     "anton": SubFont(SUB_FONT, SUB_FONT_NAME, SUB_SIZE, 22),
-    # Sized so capitals are as tall as Anton's at 104 (tests/test_fonts.py checks the calibration).
-    "bebas": SubFont(FONTS_DIR / "BebasNeue-Regular.ttf", "Bebas Neue", 98, 21),
-    "montserrat": SubFont(FONTS_DIR / "Montserrat-Black.ttf", "Montserrat Black", 114, 11),
-    "poppins": SubFont(FONTS_DIR / "Poppins-ExtraBold.ttf", "Poppins ExtraBold", 128, 12),
-    "bangers": SubFont(FONTS_DIR / "Bangers-Regular.ttf", "Bangers", 123, 21),
-    "luckiest": SubFont(FONTS_DIR / "LuckiestGuy-Regular.ttf", "Luckiest Guy", 88, 14),
 }
 SUB_POS = (500, 820)  # bottom of the line: its middle sits at 60 % of the height from the bottom
 # Band the subtitle line can cover (text is bottom-anchored at SUB_POS): nothing else may be drawn there.
