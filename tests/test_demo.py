@@ -158,7 +158,7 @@ def test_demo_render_refuses_a_recipe_past_the_extract(src_wd, tmp_path, monkeyp
 
 def test_cli_demo_render_prints_the_render_contract_line(tmp_path, capsys, monkeypatch):
     from factory import demo
-    monkeypatch.setattr(demo, "render_demo", lambda d, ids: [Path("C:/clips/03_a b.mp4")])
+    monkeypatch.setattr(demo, "render_demo", lambda d, ids, prefs_file=None: [Path("C:/clips/03_a b.mp4")])
     assert main(["demo-render", "--dir", str(tmp_path)]) == 0
     assert capsys.readouterr().out.splitlines() == [f"clip 3: {Path('C:/clips/03_a b.mp4')}"]
 
@@ -242,3 +242,27 @@ def test_demo_paths_are_converted_like_the_vod(monkeypatch):
     args = build_parser().parse_args(["demo-snapshot", "v.mp4", "--dest", r"C:\demo"])
     assert args.dest == Path("/mnt/c/demo")
     assert build_parser().parse_args(["demo-render", "--dir", "D:/demo"]).dir == Path("/mnt/d/demo")
+
+
+def test_demo_render_uses_the_prefs_file(src_wd, tmp_path, monkeypatch):
+    from factory.prefs import load_prefs
+    dest, _ = snapshot(src_wd, tmp_path / "demo")
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps({"subtitles": {"font": "bebas"}, "layout": {"cam_side": "bottom"}}))
+    seen = []
+
+    def fake_render(wd, i):
+        seen.append(wd.prefs())
+        return dest / "out" / f"{i:02d}_x.mp4"
+
+    monkeypatch.setattr("factory.demo.render_clip", fake_render)
+    render_demo(dest, [1], prefs_file=f)
+    assert seen == [load_prefs(f)] and seen[0].subtitles.font == "bebas"
+
+
+def test_cli_demo_render_passes_the_prefs_file(tmp_path, monkeypatch):
+    from factory import demo
+    got = {}
+    monkeypatch.setattr(demo, "render_demo", lambda d, ids, prefs_file=None: got.update(p=prefs_file) or [])
+    assert main(["demo-render", "--dir", str(tmp_path), "--prefs", str(tmp_path / "p.json")]) == 0
+    assert got["p"] == tmp_path / "p.json"

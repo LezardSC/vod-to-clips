@@ -9,7 +9,8 @@ from pathlib import Path
 from . import config, page
 from .chat import ChatMessage, load_messages
 from .lang import tr
-from .paths import DemoWorkDir, WorkDir
+from .paths import DemoWorkDir, WorkDir, write_atomic
+from .prefs import load_prefs
 from .render import ensure_extract, extract_covers, render_clip
 from .schemas import Box, ChatPopup, Layout, Moment, MomentList, Recipe, Span, Zoom, load_json
 
@@ -125,14 +126,18 @@ def snapshot(src: WorkDir, dest: Path = DEMO_DIR,
     return dest, warning
 
 
-def render_demo(root: Path = DEMO_DIR, ids: list[int] | None = None) -> list[Path]:
-    """Render the snapshot's clips into root/out (every moment with a recipe by default); no VOD, no Claude."""
+def render_demo(root: Path = DEMO_DIR, ids: list[int] | None = None, prefs_file: Path | None = None) -> list[Path]:
+    """Render the snapshot's clips into root/out (every moment with a recipe by default); no VOD, no Claude.
+
+    `prefs_file` (a preferences JSON, as the app saves it) becomes the snapshot's preferences first."""
     root = Path(root)
     demo_json = root / "demo.json"
     if not demo_json.exists():
         raise DemoError(tr(f"pas de snapshot de démo dans {root} : lancer « uv run python -m factory demo-snapshot <vod> »",
                            f"no demo snapshot in {root}: run \"uv run python -m factory demo-snapshot <vod>\""))
     wd = DemoWorkDir(root)
+    if prefs_file is not None:
+        write_atomic(wd.preferences, load_prefs(prefs_file).model_dump_json(indent=2))
     known = [m.id for m in load_json(MomentList, wd.moments).moments]
     with_recipe = [i for i in known if wd.recipe(i).exists()]
     if ids is None:
