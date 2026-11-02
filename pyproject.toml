@@ -23,7 +23,10 @@ cuda = [
 factory = "factory.cli:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "fonttools>=4.68.0",
+    "pytest",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.4,<0.14.0"]
