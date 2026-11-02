@@ -84,6 +84,8 @@ It opens in the Windows browser. Tell the user (in the user's language): how man
 uv run python -m factory extract "<vod>" --ids <ids>
 ```
 
+`extract` also records the streamer's preferences (set in the app) for this VOD: every later step of this VOD — the edit, renders, review rounds — follows that copy, and `clip-editor` reads it with `factory prefs`. So never run `extract` in a review round (step 8): it would replace the VOD's preferences with the current ones.
+
 Dispatch `clip-editor` with `<WD>`, the VOD path, the clip language, the validated ids and the user's adjustments verbatim. If its report ends with `FRAME REQUEST: <start>-<end> s — <question>` lines, dispatch `frame-scout` with `<WD>`, the VOD path, the period and the question (one dispatch per request; run them in parallel when independent), then re-dispatch `clip-editor` for the affected ids, with the clip language and the scout's time codes verbatim. `frame-scout` can also be dispatched at any time when the streamer says a clip does not show something ("you can't see the cube"). Then dispatch `subtitle-checker` with `<WD>`, the VOD path, the clip language and the ids: it proofreads the subtitles (Whisper mistakes) and censors words TikTok penalises, writing `<WD>/subs/<id>.json`. Then:
 
 ```bash

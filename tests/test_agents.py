@@ -66,3 +66,11 @@ def test_subtitle_checker_has_a_range_mode():
     # After a span change only the added seconds are proofread; earlier fixes and censoring stay.
     text = (AGENTS / "subtitle-checker.md").read_text(encoding="utf-8")
     assert "## Range mode" in text and "keep every existing entry" in text
+
+
+def test_clip_editor_reads_the_preferences():
+    text = (AGENTS / "clip-editor.md").read_text(encoding="utf-8")
+    assert 'uv run python -m factory prefs "<vod path>"' in text
+    for word in ("waived", "dead_time", "zoom_count", '"hook": ""'):
+        assert word in text, word
+    assert "~3 s" not in text  # the dead time comes from the preferences now
