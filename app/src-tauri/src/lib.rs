@@ -3,7 +3,6 @@ pub mod claude_status;
 pub mod commands;
 pub mod lang;
 pub mod pipeline;
-pub mod prefs;
 pub mod proc;
 pub mod setup;
 pub mod stream;
@@ -59,8 +58,6 @@ pub fn run() {
             commands::open_output,
             commands::get_lang,
             commands::set_lang,
-            commands::get_prefs,
-            commands::set_prefs,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
