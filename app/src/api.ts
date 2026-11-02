@@ -28,8 +28,6 @@ export const realApi = {
   cancelJob: () => invoke<void>("cancel_job"),
   getLang: () => invoke<string | null>("get_lang"),
   setLang: (lang: string) => invoke<void>("set_lang", { lang }),
-  getPrefs: () => invoke<string | null>("get_prefs"),
-  setPrefs: (json: string) => invoke<void>("set_prefs", { json }),
   openOutput: () => invoke<void>("open_output"),
 };
 
