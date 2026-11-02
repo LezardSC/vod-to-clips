@@ -263,3 +263,9 @@ def test_lines_below_the_buttons_fit_left_of_them(tmp_path):
 
 def test_short_lines_are_not_scaled(tmp_path):
     assert "\\fscx" not in ass_for(tmp_path, "salut", font="montserrat", size=140)
+
+
+@pytest.mark.parametrize("key", list(config.SUB_FONTS))
+def test_band_covers_the_fonts_line_height(key):
+    m = sub_metrics(SubtitlePrefs(font=key, size=100, y=1000))
+    assert m.y - m.band[0] >= config.SUB_FONTS[key].ass_size

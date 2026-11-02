@@ -8,6 +8,7 @@ import {
   LIMITS,
   OUT_H,
   OUT_W,
+  SUB_X,
   type Prefs,
   copyPrefs,
   lineLimits,
@@ -90,6 +91,10 @@ export function renderPreview(box: HTMLElement, p: Prefs, tick = 0): void {
   const sub = el("div", "sub");
   sub.style.fontFamily = `"${font.family}"`;
   sub.style.fontSize = `${cssPx * SCALE}px`;
+  // The render centres the line at SUB_X, not at the middle of the picture.
+  sub.style.left = `${SUB_X * SCALE}px`;
+  sub.style.right = "auto";
+  sub.style.transform = "translateX(-50%)";
   sub.style.bottom = `${((OUT_H - y) / OUT_H) * 100}%`;
   sub.style.color = s.text_color;
   for (const [i, w] of line.entries()) {
@@ -177,7 +182,7 @@ export function buildPrefs(
 
   // Subtitles
   const subs = el("section", "tab");
-  const yControl = range("subtitles.y", "int", 0, OUT_H, 10) as HTMLInputElement;
+  const yControl = range("subtitles.y", "int", 0, OUT_H, 1) as HTMLInputElement;
   const wordsRow = label("prefsWords", select("subtitles.words", "int", [["2", "2"], ["3", "3"], ["4", "4"]]));
   subs.append(
     label("prefsFont", select("subtitles.font", "text", FONTS.map((f) => [f.key, f.label]))),
@@ -247,6 +252,13 @@ export function buildPrefs(
       else if (f.kind === "color") f.control.value = String(v).toLowerCase();
       else if (f.kind === "camHeight") f.control.value = v === null ? "" : String(v);
       else f.control.value = String(v);
+      // A valid value off the dropdown's grid (a hand-edited file) gets an option of its own.
+      if (f.control instanceof HTMLSelectElement && f.control.value !== String(v ?? "")) {
+        const o = el("option", undefined, f.kind === "camHeight" ? `${v} %` : f.name === "editing.dead_time" ? t("prefsSeconds", { n: v as number }) : String(v));
+        o.value = String(v);
+        f.control.append(o);
+        f.control.value = String(v);
+      }
     }
     refresh();
   };
@@ -281,7 +293,18 @@ export function buildPrefs(
     state = copyPrefs(DEFAULTS);
     show();
   };
-  save.onclick = () => void onSave(copyPrefs(state));
+  const problem = el("p", "error");
+  problem.hidden = true;
+  buttons.before(problem);
+  save.onclick = async () => {
+    problem.hidden = true;
+    try {
+      await onSave(copyPrefs(state));
+    } catch (e) {
+      problem.textContent = t("prefsSaveFailed", { error: String(e) });
+      problem.hidden = false;
+    }
+  };
   show();
   return {
     tick: () => {

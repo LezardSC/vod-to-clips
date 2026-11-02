@@ -146,3 +146,33 @@ describe("preview grouping (final review)", () => {
     expect(text(0)).toBe("No way that");
   });
 });
+
+describe("preferences dialog fixes", () => {
+  it("shows an error and stays open when saving fails", async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const onClose = vi.fn();
+    buildPrefs(root, copyPrefs(DEFAULTS), async () => { throw new Error("disk full"); }, onClose);
+    root.querySelector<HTMLButtonElement>("button.save")!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    const err = root.querySelector<HTMLElement>("p.error")!;
+    expect(err.hidden).toBe(false);
+    expect(err.textContent).toContain("disk full");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("shows an off-grid cam height and dead time", () => {
+    const p = copyPrefs(DEFAULTS);
+    p.layout.cam_height = 33;
+    p.editing.dead_time = 2.2;
+    const { root } = mount(p);
+    expect(field(root, "layout.cam_height").value).toBe("33");
+    expect(field(root, "editing.dead_time").value).toBe("2.2");
+  });
+
+  it("centres the preview subtitle at SUB_X", () => {
+    const box = document.createElement("div");
+    renderPreview(box, copyPrefs(DEFAULTS));
+    expect(box.querySelector<HTMLElement>(".sub")!.style.left).toBe(`${500 * (270 / 1080)}px`);
+  });
+});

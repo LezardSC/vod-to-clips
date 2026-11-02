@@ -143,11 +143,18 @@ export function parsePrefs(json: string | null): Prefs {
   return out;
 }
 
+/** Rows reserved above the line (factory.prefs.sub_metrics): 120 px at 100 %, or the font's own line height
+ * (its libass size) when that is taller. */
+function bandHeight(s: SubtitlePrefs): number {
+  const font = FONTS.find((f) => f.key === s.font) ?? FONTS[0];
+  return Math.round((Math.max(120, font.assSize) * s.size) / 100);
+}
+
 /** Where the factory puts the subtitle line (factory.prefs.sub_metrics): its bottom `y` and its CSS size,
  * both in output pixels. */
 export function subLine(s: SubtitlePrefs): { cssPx: number; y: number } {
   const font = FONTS.find((f) => f.key === s.font) ?? FONTS[0];
-  const lineH = Math.round((120 * s.size) / 100);
+  const lineH = bandHeight(s);
   const y = Math.min(Math.max(s.y, SAFE_TOP_Y + lineH), SAFE_BOTTOM_Y - 10);
   return { cssPx: Math.round((font.assSize * s.size) / 100) / font.lineEm, y };
 }
@@ -161,5 +168,5 @@ export function lineLimits(s: SubtitlePrefs): { maxWords: number; maxChars: numb
 
 /** The y range the position slider offers at this size (always inside the safe zone). */
 export function yRange(s: SubtitlePrefs): { min: number; max: number } {
-  return { min: SAFE_TOP_Y + Math.round((120 * s.size) / 100), max: SAFE_BOTTOM_Y - 10 };
+  return { min: SAFE_TOP_Y + bandHeight(s), max: SAFE_BOTTOM_Y - 10 };
 }
