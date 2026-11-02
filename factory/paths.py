@@ -137,7 +137,6 @@ class WorkDir:
         self.moments = d / "moments.json"
         self.state = d / "state.json"
         self.rendered = d / "rendered.json"
-        self.preferences = d / "preferences.json"  # snapshot taken when editing starts (factory.prefs.snapshot)
         # Subdirectories are created once, here, not as a side effect of reading an attribute.
         self.timeline_dir, self.layouts_dir, self.extracts_dir, self.recipes_dir, self.subs_dir = (
             self._subdir(n) for n in ("timeline", "layouts", "extracts", "recipes", "subs"))
@@ -197,11 +196,6 @@ class WorkDir:
             raise SchemaError(tr(f"langue de clip non prise en charge '{language}' dans {self.state} (possibles : {supported})",
                                  f"unsupported clip language '{language}' in {self.state} (supported: {supported})"))
         return language
-
-    def prefs(self):
-        """The preferences this VOD's clips are edited with; defaults for a VOD edited before they existed."""
-        from .prefs import load_prefs
-        return load_prefs(self.preferences)
 
     def mark_done(self, step: str, **meta) -> None:
         st = self._load_state()

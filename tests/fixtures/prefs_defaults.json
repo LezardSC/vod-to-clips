@@ -1,7 +1,0 @@
-{
-  "subtitles": {"font": "anton", "size": 100, "y": 820, "mode": "group", "words": 3, "highlight": true,
-                "text_color": "#FFFFFF", "highlight_color": "#FFE000", "content_color": "#7FD4FF"},
-  "layout": {"cam_side": "top", "cam_height": null},
-  "editing": {"zooms": true, "zoom_strength": "normal", "zoom_count": "normal", "cuts": true,
-              "dead_time": 3.0, "popups": true, "hook": true}
-}

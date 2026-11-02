@@ -5,7 +5,6 @@ import platform
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import NamedTuple
 
 IS_WINDOWS = sys.platform == "win32"  # read at call time (config.IS_WINDOWS) so tests can patch it
 
@@ -26,8 +25,6 @@ PROJECT = Path(__file__).resolve().parent.parent
 # FACTORY_HOME: parent of the per-VOD work cache; models stay bundled with the project.
 WORK_ROOT = (Path(os.environ["FACTORY_HOME"]) if os.environ.get("FACTORY_HOME") else PROJECT) / "work"
 MODELS_DIR = PROJECT / "models"
-# The app's preferences file (docs/2026-11-02-preferences-design.md); None = defaults.
-PREFS_FILE = Path(os.environ["FACTORY_PREFS"]) if os.environ.get("FACTORY_PREFS") else None
 CLIPS_ROOT = Path(os.environ["FACTORY_CLIPS"]) if os.environ.get("FACTORY_CLIPS") else (
     Path.home() / "Videos" / "clips" if IS_WINDOWS else Path.home() / "clips")
 
@@ -64,19 +61,6 @@ SUB_SIZE = 104  # libass sizes by line height (1.73 em for Anton): 104 gives Imp
 SUB_OUTLINE = 6
 SUB_HIGHLIGHT = "#FFE000"
 SUB_HIGHLIGHT_CONTENT = "#7FD4FF"  # highlight for the watched content's speech (cartoon, video), the streamer's stays yellow
-
-class SubFont(NamedTuple):
-    """A subtitle font: its file, the family name libass matches, its size (Anton's look at 104) and how many
-    characters a line holds at 100 %."""
-    file: Path
-    family: str
-    ass_size: int
-    max_chars: int
-
-
-SUB_FONTS: dict[str, SubFont] = {
-    "anton": SubFont(SUB_FONT, SUB_FONT_NAME, SUB_SIZE, 22),
-}
 SUB_POS = (500, 820)  # bottom of the line: its middle sits at 60 % of the height from the bottom
 # Band the subtitle line can cover (text is bottom-anchored at SUB_POS): nothing else may be drawn there.
 SUB_BAND = (SUB_POS[1] - 120, SUB_POS[1] + 10)

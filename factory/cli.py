@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import demo, page, prefs, prepare
+from . import demo, page, prepare
 from .checks import outside_vod_problems, recipe_problems
 from .extract import extract
 from .geometry import clip_to_vod, parse_clip_time
@@ -97,9 +97,6 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("diff", help="what changed in a clip's recipe and subtitle edits since its last render")
     s.add_argument("vod")
     s.add_argument("id", type=int)
-
-    s = sub.add_parser("prefs", help="print the preferences this VOD's clips are edited with (JSON)")
-    s.add_argument("vod")
 
     s = sub.add_parser("prune-subs", help="remove subtitle edits on words the clip no longer shows")
     s.add_argument("vod")
@@ -228,7 +225,6 @@ def _cmd_extract(args, wd: WorkDir) -> int:
     if ids is None:
         return 2
     by_id = {m.id: m for m in ml.moments}
-    prefs.snapshot(wd)  # editing starts: this VOD's clips follow the preferences set now
     for i in ids:
         m = by_id[i]
         out = wd.extract(i)
@@ -420,12 +416,6 @@ def _cmd_check(args, wd: WorkDir) -> int:
     return 0
 
 
-def _cmd_prefs(args, wd: WorkDir) -> int:
-    print(wd.prefs().model_dump_json(indent=2))
-    print(f"snapshot: {'yes' if wd.preferences.exists() else 'no'}")
-    return 0
-
-
 def _cmd_retranscribe(args, wd: WorkDir) -> int:
     if not wd.transcript.exists() or not wd.audio_mix.exists():
         print(tr("transcription absente : lancer `prepare` d'abord", "transcript missing: run `prepare` first"), file=sys.stderr)
@@ -485,7 +475,7 @@ def _cmd_demo_render(args) -> int:
 _NO_VOD_COMMANDS = {"demo-render": _cmd_demo_render}
 
 COMMANDS = {"prepare": _cmd_prepare, "layouts": _cmd_layouts, "page": _cmd_page, "moments": _cmd_moments,
-            "extract": _cmd_extract, "prefs": _cmd_prefs, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
+            "extract": _cmd_extract, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
             "retranscribe": _cmd_retranscribe, "cliptime": _cmd_cliptime, "frames": _cmd_frames,
             "demo-snapshot": _cmd_demo_snapshot, "clips": _cmd_clips, "retire": _cmd_retire,
             "retitle": _cmd_retitle, "diff": _cmd_diff, "prune-subs": _cmd_prune_subs}
