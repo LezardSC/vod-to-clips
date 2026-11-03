@@ -318,3 +318,8 @@ def test_cues_dropped_word_is_listed():
 def test_cues_streamer_flag():
     edits = SubtitleEdits(moment_id=1, streamer=[2.5])
     assert [c.streamer for c in subtitle_cues(_four(), edits, language="fr")] == [False, True, False, False]
+
+
+def test_cues_ignore_streamer_mark_on_a_word_no_longer_shown():
+    edits = SubtitleEdits(moment_id=1, streamer=[0.2, 2.5])  # 0.2 s was trimmed away before the fix of prune_subs
+    assert [c.streamer for c in subtitle_cues(_four(), edits, language="fr")] == [False, True, False, False]

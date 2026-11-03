@@ -150,3 +150,11 @@ def test_edit_end_renders_longer_clip(wd, tmp_path, capsys):
     card = json.loads(capsys.readouterr().out)
     from pathlib import Path
     assert abs(probe(Path(card["file"])).duration - (before + 0.5)) < 0.1
+
+
+def test_subs_json_loads_a_file_with_a_stale_streamer_mark(published, tmp_path, capsys):
+    published.subs(1).write_text(json.dumps({"moment_id": 1, "streamer": [0.5, 2.5]}))  # 0.5 s: no word there
+    capsys.readouterr()
+    assert _run(published, tmp_path, "subs", "1", "--json") == 0
+    cues = json.loads(capsys.readouterr().out)["cues"]
+    assert [c["streamer"] for c in cues] == [False, True, False, False]

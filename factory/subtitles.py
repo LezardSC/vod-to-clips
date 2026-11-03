@@ -170,11 +170,14 @@ class Cue:
 
 def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: str) -> list[Cue]:
     """The cues of `glue_elisions(apply_edits(words, ...))` in the same order, plus the dropped words."""
+    def lookup(at: float) -> int | None:
+        return next((i for i, w in enumerate(words) if abs(w.start - at) <= MATCH_TOL), None)
+
     def find(at: float) -> int:
-        for i, w in enumerate(words):
-            if abs(w.start - at) <= MATCH_TOL:
-                return i
-        raise ValueError(tr(f"aucun mot ne commence à {at:.2f} s", f"no word starts at {at:.2f} s"))
+        i = lookup(at)
+        if i is None:
+            raise ValueError(tr(f"aucun mot ne commence à {at:.2f} s", f"no word starts at {at:.2f} s"))
+        return i
 
     fixes: dict[int, str] = {}
     censored: set[int] = set()
@@ -185,7 +188,8 @@ def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: s
             fixes[find(f.at)] = " " + f.text.strip()
         censored = {find(at) for at in edits.censor}
         dropped = {find(at) for at in edits.drop}
-        marked = {find(at) for at in edits.streamer}
+        # The hand-edit marker is advisory: a mark whose word is no longer shown (trimmed away) is ignored.
+        marked = {i for i in map(lookup, edits.streamer) if i is not None}
 
     # Each entry is [ats, text, whisper, state, streamer, dropped]; texts keep their leading space for gluing.
     entries: list[list] = []

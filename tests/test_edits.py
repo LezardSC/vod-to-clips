@@ -232,3 +232,11 @@ def test_reset_fixed_cue_leaves_a_separately_dropped_neighbour(wd):
     apply_edit(wd, 1, word(2.5, "drop"))
     apply_edit(wd, 1, word(2.0, "reset"))
     assert subs(wd)["fixes"] == [] and subs(wd)["drop"] == [2.5]
+
+
+def test_trim_past_hand_fixed_word_keeps_word_edits_working(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, word(2.0, "fix", "salue"))
+    apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=1.3))
+    assert subs(wd)["fixes"] == [] and 2.0 not in subs(wd)["streamer"]
+    assert apply_edit(wd, 1, word(2.5, "fix", "tous")) == "render"

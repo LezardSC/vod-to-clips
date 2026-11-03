@@ -112,3 +112,19 @@ def test_content_zoom_focus_change_is_reported():
         return R(zooms=[{"start": 105, "end": 106, "target": "content", "focus": {"x": x, "y": 0, "w": 100, "h": 50}}])
     assert recipe_changes(z(0), z(10)) == [
         "zoom -105.00-106.00 content focus 0,0,100,50", "zoom +105.00-106.00 content focus 10,0,100,50"]
+
+
+def test_prune_subs_drops_streamer_marks_outside_new_spans(wd):  # noqa: F811
+    write_recipe(wd, spans=[{"start": 2.3, "end": 9.0}])
+    wd.subs(1).write_text(json.dumps({"moment_id": 1, "fixes": [{"at": 2.0, "text": "salue"}],
+                                      "streamer": [2.0, 2.5]}))
+    assert prune_subs(wd, 1) == ['fix 2.00 "salue" removed']
+    kept = json.loads(wd.subs(1).read_text())
+    assert kept["fixes"] == [] and kept["streamer"] == [2.5]
+
+
+def test_prune_subs_writes_when_only_streamer_marks_go(wd):  # noqa: F811
+    write_recipe(wd, spans=[{"start": 2.3, "end": 9.0}])
+    wd.subs(1).write_text(json.dumps({"moment_id": 1, "streamer": [2.0]}))
+    prune_subs(wd, 1)
+    assert json.loads(wd.subs(1).read_text())["streamer"] == []
