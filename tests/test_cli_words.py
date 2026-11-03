@@ -2,6 +2,7 @@ import json
 
 from factory.cli import main
 from factory.paths import WorkDir
+from test_render import wd, write_recipe  # noqa: F401  (fixture)
 
 
 def _seg(start, end, words):
@@ -26,3 +27,10 @@ def test_words_keeps_a_sentence_that_straddles_the_period(mono_track_vod, tmp_pa
     wd.transcript.write_text(json.dumps({"segments": [_seg(10, 12, ["salut", "le", "chat"])]}), encoding="utf-8")
     assert main(["words", str(mono_track_vod), "11", "15"], work_root=tmp_path) == 0
     assert capsys.readouterr().out.startswith("[10.00-12.00] 10.00:salut")
+
+
+def test_subs_json_output(wd, tmp_path, capsys):
+    write_recipe(wd)
+    assert main(["subs", str(wd.vod), "1", "--json"], work_root=tmp_path / "work") == 0
+    cues = json.loads(capsys.readouterr().out)["cues"]
+    assert cues[0] == {"ats": [2.0], "text": "salut", "whisper": "salut", "state": "plain", "streamer": False}

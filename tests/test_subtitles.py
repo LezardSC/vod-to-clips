@@ -3,7 +3,8 @@ import pytest
 
 from factory import config
 from factory.schemas import Span, SpeakerSpan, SubFix, SubtitleEdits
-from factory.subtitles import _ass_color, apply_edits, censor_word, glue_elisions, shown_words, write_ass
+from factory.subtitles import (_ass_color, _sensitive, apply_edits, censor_word, glue_elisions, shown_words,
+                              subtitle_cues, write_ass)
 from factory.transcript import Word
 
 
@@ -269,3 +270,51 @@ def test_short_lines_are_not_scaled(tmp_path):
 def test_band_covers_the_fonts_line_height(key):
     m = sub_metrics(SubtitlePrefs(font=key, size=100, y=1000))
     assert m.y - m.band[0] >= config.SUB_FONTS[key].ass_size
+
+
+def _cue_words(*specs):
+    return [Word(start=s, end=s + 0.3, word=w, prob=0.9) for s, w in specs]
+
+
+def _four():
+    return _cue_words((1.0, " salut"), (2.5, " pin"), (3.0, " lapin"), (3.5, " monde"))
+
+
+def test_cues_plain_words():
+    cues = subtitle_cues(_four(), None, language="fr")
+    assert [c.state for c in cues] == ["plain"] * 4
+    assert [c.ats for c in cues] == [(1.0,), (2.5,), (3.0,), (3.5,)]
+    assert all(c.text == c.whisper for c in cues)
+
+
+def test_cues_fixed_and_censored():
+    edits = SubtitleEdits(moment_id=1, fixes=[SubFix(at=2.5, text="pain")], censor=[3.0])
+    cues = subtitle_cues(_four(), edits, language="fr")
+    assert [c.state for c in cues] == ["plain", "fixed", "censored", "plain"]
+    assert (cues[1].text, cues[1].whisper) == ("pain", "pin")
+    assert cues[2].text == censor_word("lapin").strip()
+
+
+def test_cues_auto_censored():
+    word = "suicide"
+    assert _sensitive(word, "fr")
+    cues = subtitle_cues(_cue_words((1.0, " " + word)), None, language="fr")
+    assert cues[0].state == "auto" and cues[0].text == censor_word(word)
+
+
+def test_cues_glued_elision_lists_both_starts():
+    cues = subtitle_cues(_cue_words((1.0, " j"), (1.2, "'ai")), None, language="fr")
+    assert len(cues) == 1 and cues[0].text == "j'ai" and cues[0].ats == (1.0, 1.2)
+
+
+def test_cues_dropped_word_is_listed():
+    edits = SubtitleEdits(moment_id=1, drop=[3.0])
+    cues = subtitle_cues(_four(), edits, language="fr")
+    assert [c.state for c in cues] == ["plain", "plain", "dropped", "plain"]
+    assert [c.text for c in cues if c.state != "dropped"] == [w.word.strip() for w in glue_elisions(
+        apply_edits(_four(), edits, language="fr"))]
+
+
+def test_cues_streamer_flag():
+    edits = SubtitleEdits(moment_id=1, streamer=[2.5])
+    assert [c.streamer for c in subtitle_cues(_four(), edits, language="fr")] == [False, True, False, False]

@@ -1,10 +1,10 @@
 """Word-by-word karaoke subtitles (ASS): the streamer's voice and the content's, each with its own highlight."""
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from . import config
 from .geometry import out_time
@@ -92,13 +92,20 @@ def glue_elisions(words: list[Word]) -> list[Word]:
     its word never end up on two subtitle lines, which reads badly when followed word by word."""
     out: list[Word] = []
     for w in words:
-        if out and (not w.word[:1].isspace() or re.search(r"['’]\s*$", out[-1].word)):
+        if out and _glues(out[-1].word, w.word):
             prev = out[-1]
-            out[-1] = replace(prev, word=prev.word + w.word.lstrip() if w.word[:1].isspace() else prev.word + w.word,
-                              end=w.end)
+            out[-1] = replace(prev, word=_glue(prev.word, w.word), end=w.end)
         else:
             out.append(w)
     return out
+
+
+def _glues(prev: str, nxt: str) -> bool:
+    return not nxt[:1].isspace() or bool(re.search(r"['’]\s*$", prev))
+
+
+def _glue(prev: str, nxt: str) -> str:
+    return prev + nxt.lstrip() if nxt[:1].isspace() else prev + nxt
 
 
 def censor_word(text: str) -> str:
@@ -145,6 +152,63 @@ def apply_edits(words: list[Word], edits: SubtitleEdits | None, *, language: str
                 kept[-1] = replace(kept[-1], end=w.end)
         out = kept
     return [replace(w, word=censor_word(w.word)) if _sensitive(w.word, language) else w for w in out]
+
+
+CueState = Literal["plain", "fixed", "censored", "auto", "dropped"]
+_STATE_RANK = {"plain": 0, "fixed": 1, "auto": 2, "censored": 3}
+
+
+@dataclass(frozen=True)
+class Cue:
+    """One subtitle cue as the app lists it: what Whisper heard, what the clip shows, and how it was edited."""
+    ats: tuple[float, ...]  # starts of the transcript words behind it (the first one is its key)
+    text: str
+    whisper: str
+    state: CueState  # "auto": censored only by the automatic list; "dropped": removed from the clip
+    streamer: bool  # edited by hand (any of `ats` is in `edits.streamer`)
+
+
+def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: str) -> list[Cue]:
+    """The cues of `glue_elisions(apply_edits(words, ...))` in the same order, plus the dropped words."""
+    def find(at: float) -> int:
+        for i, w in enumerate(words):
+            if abs(w.start - at) <= MATCH_TOL:
+                return i
+        raise ValueError(tr(f"aucun mot ne commence à {at:.2f} s", f"no word starts at {at:.2f} s"))
+
+    fixes: dict[int, str] = {}
+    censored: set[int] = set()
+    dropped: set[int] = set()
+    marked: set[int] = set()
+    if edits:
+        for f in edits.fixes:
+            fixes[find(f.at)] = " " + f.text.strip()
+        censored = {find(at) for at in edits.censor}
+        dropped = {find(at) for at in edits.drop}
+        marked = {find(at) for at in edits.streamer}
+
+    # Each entry is [ats, text, whisper, state, streamer, dropped]; texts keep their leading space for gluing.
+    entries: list[list] = []
+    last: list | None = None  # the last kept entry: a dropped word never takes part in gluing
+    for i, w in enumerate(words):
+        if i in dropped:
+            entries.append([[w.start], w.word, w.word, "dropped", i in marked, True])
+            continue
+        text, state = fixes.get(i, w.word), "fixed" if i in fixes else "plain"
+        if i in censored:
+            text, state = censor_word(text), "censored"
+        elif _sensitive(text, language):
+            text, state = censor_word(text), "auto"
+        if last is not None and _glues(last[1], text):
+            last[0].append(w.start)
+            last[1] = _glue(last[1], text)
+            last[2] = _glue(last[2], w.word)
+            last[3] = max(last[3], state, key=_STATE_RANK.__getitem__)
+            last[4] = last[4] or i in marked
+        else:
+            last = [[w.start], text, w.word, state, i in marked, False]
+            entries.append(last)
+    return [Cue(tuple(e[0]), e[1].strip(), e[2].strip(), e[3], e[4]) for e in entries]
 
 
 def speakers_for(wd, speakers: list[SpeakerSpan]) -> list[SpeakerSpan]:

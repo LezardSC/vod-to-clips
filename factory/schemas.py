@@ -173,6 +173,7 @@ class SubtitleEdits(_M):
     fixes: list[SubFix] = []
     censor: list[float] = []  # start times of words to censor
     drop: list[float] = []  # start times of words to remove (merged into a neighbouring fix)
+    streamer: list[float] = []  # start times of words the streamer edited by hand (any action, clearing included); the renderer ignores it
 
 
 class SchemaError(Exception):
