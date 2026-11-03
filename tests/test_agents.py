@@ -34,6 +34,20 @@ def test_usage_says_lang_is_the_stream_language():
     assert "transcribed" in line, line
 
 
+def test_usage_lists_the_manual_edits_the_card_offers():
+    usage = (ROOT / "docs" / "USAGE.md").read_text(encoding="utf-8").splitlines()
+    card = (ROOT / "app" / "src" / "screens" / "clipedit.ts").read_text(encoding="utf-8")
+    trim = next(s for s in usage if s.startswith("- **Trim**"))
+    steps = re.search(r"TRIM_STEPS = \[([^\]]*)\]", card).group(1).split(",")
+    for step in (float(x) for x in steps):
+        assert f"{'+' if step > 0 else '−'}{abs(step)}" in trim, (step, trim)
+    subs = next(s for s in usage if s.startswith("- **Subtitles**")).lower()
+    actions = set(re.findall(r'action: "(\w+)"', card))
+    assert actions == {"fix", "censor", "uncensor", "drop", "add_before", "add_after", "reset"}, actions
+    for word in ("fix", "censor", "uncensor", "remove", "restore", "before", "after", "reset"):
+        assert word in subs, (word, subs)
+
+
 @pytest.mark.parametrize("name", ["clip-selector", "clip-editor"])
 def test_no_boundary_falls_mid_sentence(name):
     # Streamers saw clips start or stop in the middle of a sentence.
