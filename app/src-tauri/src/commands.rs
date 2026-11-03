@@ -135,6 +135,54 @@ pub fn resume_job(state: State<'_, AppState>, start: Start) -> Result<(), String
     current(&state)?.resume_job(start)
 }
 
+/// The words of clip `id`, for the subtitle editor (`{"cues":[...]}`).
+#[tauri::command]
+pub async fn clip_words(state: State<'_, AppState>, id: u32) -> Result<String, String> {
+    let p = current(&state)?;
+    blocking(move || p.clip_words(id)).await
+}
+
+/// Applies a manual edit (JSON) to clip `id` and re-renders it: the clip's new card.
+#[tauri::command]
+pub async fn edit_clip(
+    state: State<'_, AppState>,
+    id: u32,
+    edit: String,
+) -> Result<String, String> {
+    let p = current(&state)?;
+    blocking(move || p.edit_clip(id, edit)).await
+}
+
+/// Undoes the last change to clip `id`: the clip's card.
+#[tauri::command]
+pub async fn undo_clip(state: State<'_, AppState>, id: u32) -> Result<String, String> {
+    let p = current(&state)?;
+    blocking(move || p.undo_clip(id)).await
+}
+
+/// "Finished": the versions from before the review go to `previous/`.
+#[tauri::command]
+pub async fn finish_review(state: State<'_, AppState>) -> Result<(), String> {
+    let p = current(&state)?;
+    blocking(move || p.finish_review()).await
+}
+
+/// The app closes: ends the current review, if nothing else runs.
+pub fn finish_on_exit(app: &AppHandle) {
+    if let Some(p) = app.try_state::<AppState>().and_then(|s| current(&s).ok()) {
+        p.finish_on_exit();
+    }
+}
+
+/// Runs a pipeline command off the main thread: they wait on `factory`.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn cancel_job(state: State<'_, AppState>) {
     if let Ok(p) = current(&state) {

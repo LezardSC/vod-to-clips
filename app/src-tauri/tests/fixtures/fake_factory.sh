@@ -27,6 +27,25 @@ case "$1" in
   retire)
     exit 0
     ;;
+  subs)
+    echo '{"cues":[]}'
+    ;;
+  edit)
+    case "$FAKE_FACTORY" in
+      edit_fail)
+        echo "Rendering clip 3…" >&2
+        echo "clip 3: the trim leaves nothing" >&2
+        exit 2
+        ;;
+      edit_slow) sleep 2 ;;
+    esac
+    echo "Rendering clip $3…" >&2
+    echo '{"id":1,"file":"x","title":"t","description":"d","duration":42.5,"undo":1}'
+    ;;
+  history)
+    [ "$2" = "undo" ] && echo '{"id":1,"file":"x","title":"t","description":"d","duration":42.5,"undo":1}'
+    exit 0
+    ;;
   render)
     if [ "$FAKE_FACTORY" = "render_fail" ]; then
       echo "clip 1: $FAKE_WORK_DIR/1.mp4"

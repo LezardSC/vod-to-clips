@@ -55,6 +55,10 @@ pub fn run() {
             commands::send_message,
             commands::confirm_selection,
             commands::resume_job,
+            commands::clip_words,
+            commands::edit_clip,
+            commands::undo_clip,
+            commands::finish_review,
             commands::cancel_job,
             commands::open_output,
             commands::get_lang,
@@ -64,8 +68,9 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_, event| {
+        .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                commands::finish_on_exit(app);
                 proc::kill_all();
             }
         });
