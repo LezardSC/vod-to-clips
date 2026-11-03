@@ -66,7 +66,7 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
   agent.append(change);
 
   const run = async (call: () => Promise<Clip>): Promise<boolean> => {
-    if (article.classList.contains("locked")) return false;
+    if (article.classList.contains("locked") || article.classList.contains("trimming")) return false;
     error.hidden = true;
     rendering = true;
     releaseVideos(article);
@@ -111,7 +111,12 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
   error.hidden = true;
   const editor = el("div", "editor");
   editor.append(tabs, ...panes, status, error);
-  panes[0].addEventListener(PENDING, changed);
+  // A Trim burst waits for its render: the other edits and Undo wait for it (the screen keeps Send disabled).
+  panes[0].addEventListener(PENDING, () => {
+    article.classList.toggle("trimming", panes[0].classList.contains("pending"));
+    sync();
+    changed();
+  });
   const media = el("div", "media");
   media.append(video, editor);
   const summary = el("p", "summary");
@@ -121,7 +126,7 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
     const locked = rendering || screenLocked;
     article.classList.toggle("locked", locked);
     status.hidden = !rendering;
-    undo.disabled = locked || clip.undo === 0;
+    undo.disabled = locked || article.classList.contains("trimming") || clip.undo === 0;
     change.disabled = screenLocked;
     for (const pane of panes) pane.dispatchEvent(new CustomEvent(REFRESH, { detail: { clip: clipChanged } }));
   };
@@ -137,10 +142,13 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
     summary.hidden = !clip.description;
   };
   const update = (next: Clip) => {
+    const same = (Object.keys(next) as (keyof Clip)[]).every((key) => clip[key] === next[key]);
     Object.assign(clip, next);
     show();
+    // Always: the video was released for the render or the agent round, changed or not.
     reload();
-    sync(true);
+    // Only a changed clip refreshes its tabs' content: an open word box of an untouched clip stays.
+    sync(!same);
   };
 
   show();
@@ -209,7 +217,8 @@ export function showReview(
   };
   const lock = () => {
     note.disabled = busy;
-    for (const c of cards) c.lock(busy || finishing);
+    // From Send on (`round`), before the busy phase arrives: a manual edit would only meet the busy backend.
+    for (const c of cards) c.lock(busy || finishing || round);
     cancel.hidden = !busy;
     sync();
   };
@@ -255,6 +264,7 @@ export function showReview(
     reply.replaceChildren();
     details.hidden = true;
     details.open = false;
+    lock();
     actions.send(message).catch(() => {
       // Nothing was sent: show the clips again with what the streamer wrote.
       round = false;
@@ -262,7 +272,7 @@ export function showReview(
       for (const c of cards) c.reload();
       for (const box of agentBoxes()) box.value = written.get(box.dataset.id) ?? "";
       note.value = noted;
-      sync();
+      lock();
     });
   };
   send.onclick = submit;
@@ -281,9 +291,9 @@ export function showReview(
     },
     setBusy(next) {
       busy = next;
-      lock();
-      if (busy || !round) return;
+      if (busy || !round) return lock();
       round = false;
+      lock();
       pending.hidden = true;
       status.textContent = t("newClipsReady");
       notice.hidden = false;
