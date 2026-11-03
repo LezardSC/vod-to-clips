@@ -83,6 +83,40 @@ def test_edit_render_failure_restores_files(published, tmp_path, capsys, monkeyp
     assert load_rendered(published).clips[1].mp4 == clip
 
 
+def test_edit_unexpected_error_restores_files(published, tmp_path, capsys, monkeypatch):
+    before = published.recipe(1).read_bytes()
+
+    def half_written(wd, moment_id, edit):  # the recipe is written, then the next write fails (e.g. a locked file)
+        wd.recipe(moment_id).write_text(before.decode().replace("9.0", "9.5"))
+        raise PermissionError("moments.json is locked")
+    monkeypatch.setattr(cli, "apply_edit", half_written)
+    assert _run(published, tmp_path, "edit", "1", TRIM) == 2
+    assert "moments.json is locked" in capsys.readouterr().err
+    assert published.recipe(1).read_bytes() == before
+    assert history.steps(published, 1) == 0
+
+
+def test_edit_failed_rollback_keeps_the_original_message_first(published, tmp_path, capsys, monkeypatch):
+    def refuse(wd, moment_id, edit):
+        raise RuntimeError("the edit broke")
+
+    def broken_rollback(wd, moment_id):
+        raise OSError("the rollback broke")
+    monkeypatch.setattr(cli, "apply_edit", refuse)
+    monkeypatch.setattr(history, "rollback", broken_rollback)
+    assert _run(published, tmp_path, "edit", "1", TRIM) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("the edit broke") and "the rollback broke" in err
+
+
+def test_history_undo_render_failure_is_a_clean_exit_2(published, tmp_path, capsys, monkeypatch):
+    def boom(wd, moment_id):
+        raise RenderError("render exploded")
+    monkeypatch.setattr(history, "undo", boom)
+    assert _run(published, tmp_path, "history", "undo", "1") == 2
+    assert capsys.readouterr().err.strip() == "render exploded"
+
+
 def test_edit_title_uses_retitle_no_render(published, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(cli, "render_clip", lambda *a: pytest.fail("no render for a title"))
     assert _run(published, tmp_path, "edit", "1", '{"op":"text","field":"post_title","text":"Autre titre"}') == 0
