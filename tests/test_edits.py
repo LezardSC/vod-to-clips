@@ -1,0 +1,210 @@
+import json
+
+import pytest
+
+from factory.config import MAX_CLIP_SECONDS
+from factory.edits import EditError, apply_edit
+from factory.schemas import ClipEditRequest, TextEdit, TrimEdit, WordEdit
+
+from conftest import moment_dict
+from test_render import wd, write_recipe  # noqa: F401  (fixture)
+
+
+def recipe(wd):
+    return json.loads(wd.recipe(1).read_text())
+
+
+def moment(wd):
+    return json.loads(wd.moments.read_text())["moments"][0]
+
+
+def subs(wd):
+    return json.loads(wd.subs(1).read_text())
+
+
+def word(at, action, text=None):
+    return WordEdit(op="word", at=at, action=action, text=text)
+
+
+def set_moment(wd, **kw):
+    ml = json.loads(wd.moments.read_text())
+    ml["moments"][0].update(kw)
+    wd.moments.write_text(json.dumps(ml))
+
+
+def test_edit_request_parses_by_op():
+    assert isinstance(ClipEditRequest.model_validate({"edit": {"op": "trim", "edge": "end", "delta": 1}}).edit, TrimEdit)
+    assert isinstance(ClipEditRequest.model_validate({"edit": {"op": "text", "field": "hook", "text": "x"}}).edit, TextEdit)
+
+
+def test_trim_end_later(wd):
+    write_recipe(wd)
+    assert apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=0.5)) == "render"
+    assert recipe(wd)["spans"][-1]["end"] == 9.5
+    assert moment(wd)["end"] == 9.5
+
+
+def test_trim_start_later_shortens(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=0.5))
+    assert recipe(wd)["spans"][0]["start"] == 1.5
+    assert moment(wd)["start"] == 1.5
+
+
+def test_trim_clamped_at_zero(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=-5))
+    assert recipe(wd)["spans"][0]["start"] == 0.0
+
+
+def test_trim_refused_leaves_files_untouched(wd):
+    write_recipe(wd, spans=[{"start": 1, "end": 4}, {"start": 6, "end": 9}])
+    wd.subs(1).write_text(json.dumps({"moment_id": 1, "censor": [3.5]}))
+    files = [wd.recipe(1), wd.moments, wd.subs(1)]
+    before = [f.read_bytes() for f in files]
+    with pytest.raises(EditError):
+        apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=3.0))
+    assert [f.read_bytes() for f in files] == before
+
+
+def test_trim_too_long_refused(wd, monkeypatch):
+    write_recipe(wd, spans=[{"start": 1, "end": 9}])
+    monkeypatch.setattr("factory.schemas.MAX_CLIP_SECONDS", 8.2)
+    before = [wd.recipe(1).read_bytes(), wd.moments.read_bytes()]
+    with pytest.raises(EditError):
+        apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=0.5))
+    assert [wd.recipe(1).read_bytes(), wd.moments.read_bytes()] == before
+    assert MAX_CLIP_SECONDS > 8.2
+
+
+def test_trim_adjusts_speakers(wd):
+    write_recipe(wd)
+    spk = [{"start": 1, "end": 5, "speaker": "streamer"}, {"start": 5, "end": 9, "speaker": "content"}]
+    set_moment(wd, start=1.0, end=9.0, speakers=spk)
+    apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=-2))
+    assert [(s["start"], s["end"]) for s in moment(wd)["speakers"]] == [(1, 5), (5, 7)]
+    apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=3))
+    assert moment(wd)["speakers"][-1]["end"] == 10
+
+
+def test_trim_drops_speaker_span_outside(wd):
+    write_recipe(wd)
+    spk = [{"start": 1, "end": 5, "speaker": "streamer"}, {"start": 5, "end": 9, "speaker": "content"}]
+    set_moment(wd, start=1.0, end=9.0, speakers=spk)
+    apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=-5))
+    assert [(s["start"], s["end"]) for s in moment(wd)["speakers"]] == [(1, 4)]
+
+
+def test_trim_prunes_subtitle_edits(wd):
+    write_recipe(wd)
+    wd.subs(1).write_text(json.dumps({"moment_id": 1, "fixes": [{"at": 3.5, "text": "monde"}]}))
+    apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=-5.8))
+    assert subs(wd)["fixes"] == []
+
+
+def test_fix_word_marks_streamer(wd):
+    write_recipe(wd)
+    assert apply_edit(wd, 1, word(2.5, "fix", "pain")) == "render"
+    assert subs(wd)["fixes"] == [{"at": 2.5, "text": "pain"}]
+    assert subs(wd)["streamer"] == [2.5]
+
+
+def test_fix_replaces_existing_fix(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, word(2.5, "fix", "pain"))
+    apply_edit(wd, 1, word(2.5, "fix", "vin"))
+    assert subs(wd)["fixes"] == [{"at": 2.5, "text": "vin"}]
+    assert subs(wd)["streamer"] == [2.5]
+
+
+def merged(wd, first=" j", second="'ai"):
+    wd.transcript.write_text(json.dumps({"model": "fake", "device": "cpu", "segments": [
+        {"start": 2.0, "end": 3.0, "text": "j'ai", "words": [
+            {"start": 2.0, "end": 2.1, "word": first, "prob": 0.9},
+            {"start": 2.2, "end": 2.4, "word": second, "prob": 0.9}]}]}))
+    write_recipe(wd)
+
+
+def test_fix_on_merged_cue_drops_the_rest(wd):
+    merged(wd)
+    apply_edit(wd, 1, word(2.0, "fix", "j'avais"))
+    assert subs(wd)["fixes"] == [{"at": 2.0, "text": "j'avais"}]
+    assert subs(wd)["drop"] == [2.2]
+    assert subs(wd)["streamer"] == [2.0, 2.2]
+
+
+def test_censor_and_uncensor(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, word(2.5, "censor"))
+    assert subs(wd)["censor"] == [2.5]
+    apply_edit(wd, 1, word(2.5, "uncensor"))
+    assert subs(wd)["censor"] == [] and subs(wd)["streamer"] == [2.5]
+
+
+def test_censor_merged_cue_uses_a_fix_and_uncensor_removes_it(wd):
+    merged(wd, " aujourd", "'hui")
+    apply_edit(wd, 1, word(2.0, "censor"))
+    assert subs(wd)["fixes"] == [{"at": 2.0, "text": "a******'hui"}] and subs(wd)["drop"] == [2.2]
+    apply_edit(wd, 1, word(2.0, "uncensor"))
+    assert subs(wd)["fixes"] == [] and subs(wd)["drop"] == []
+
+
+def test_uncensor_auto_refused(wd):
+    write_recipe(wd)
+    wd.transcript.write_text(json.dumps({"model": "fake", "device": "cpu", "segments": [
+        {"start": 2.0, "end": 3.0, "text": "merde", "words": [{"start": 2.0, "end": 2.4, "word": " merde", "prob": 0.9}]}]}))
+    with pytest.raises(EditError):
+        apply_edit(wd, 1, word(2.0, "uncensor"))
+    assert not wd.subs(1).exists()
+
+
+def test_drop_then_reset_keeps_streamer_mark(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, word(2.5, "drop"))
+    assert subs(wd)["drop"] == [2.5]
+    apply_edit(wd, 1, word(2.5, "reset"))
+    assert subs(wd)["drop"] == [] and subs(wd)["streamer"] == [2.5]
+
+
+def test_add_after_and_before(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, word(2.5, "add_after", "genre"))
+    apply_edit(wd, 1, word(2.0, "add_before", "eh"))
+    assert subs(wd)["fixes"] == [{"at": 2.5, "text": "tout genre"}, {"at": 2.0, "text": "eh salut"}]
+
+
+def test_unknown_word_refused(wd):
+    write_recipe(wd)
+    with pytest.raises(EditError):
+        apply_edit(wd, 1, word(99, "drop"))
+
+
+def test_fix_without_text_refused(wd):
+    write_recipe(wd)
+    with pytest.raises(EditError):
+        apply_edit(wd, 1, word(2.5, "fix"))
+    assert not wd.subs(1).exists()
+
+
+def test_hook_text_waives_when_hook_pref_off(wd):
+    write_recipe(wd)
+    wd.preferences.write_text(json.dumps({"editing": {"hook": False}}))
+    assert apply_edit(wd, 1, TextEdit(op="text", field="hook", text="Nouveau hook")) == "render"
+    assert recipe(wd)["hook"] == "Nouveau hook" and recipe(wd)["waived"] == ["hook"]
+
+
+def test_hook_text_does_not_waive_when_hook_pref_on(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, TextEdit(op="text", field="hook", text="Nouveau hook"))
+    assert recipe(wd)["waived"] == []
+
+
+def test_title_returns_retitle(wd):
+    write_recipe(wd)
+    assert apply_edit(wd, 1, TextEdit(op="text", field="post_title", text="Autre")) == "retitle"
+    assert recipe(wd)["post_title"] == "Autre"
+
+
+def test_unchanged_text_returns_none(wd):
+    write_recipe(wd)
+    assert apply_edit(wd, 1, TextEdit(op="text", field="post_title", text="Le titre test")) == "none"

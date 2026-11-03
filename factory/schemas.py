@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Annotated, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -174,6 +174,32 @@ class SubtitleEdits(_M):
     censor: list[float] = []  # start times of words to censor
     drop: list[float] = []  # start times of words to remove (merged into a neighbouring fix)
     streamer: list[float] = []  # start times of words the streamer edited by hand (any action, clearing included); the renderer ignores it
+
+
+class TrimEdit(_M):
+    op: Literal["trim"]
+    edge: Literal["start", "end"]
+    delta: float  # seconds; positive = later
+
+
+class WordEdit(_M):
+    op: Literal["word"]
+    at: float  # first start of the cue the edit applies to
+    action: Literal["fix", "censor", "uncensor", "drop", "add_after", "add_before", "reset"]
+    text: str | None = None  # required for fix / add_after / add_before
+
+
+class TextEdit(_M):
+    op: Literal["text"]
+    field: Literal["hook", "post_title", "post_description"]
+    text: str
+
+
+ClipEdit = Annotated[TrimEdit | WordEdit | TextEdit, Field(discriminator="op")]
+
+
+class ClipEditRequest(_M):
+    edit: ClipEdit
 
 
 class SchemaError(Exception):
