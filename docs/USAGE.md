@@ -48,6 +48,17 @@ The new version keeps the usual file name. The old one is kept in a `previous/` 
 
 When you open a VOD you already worked on, the app asks: review the finished clips, go back to the moment preview, or start over. Starting over moves the old clips to `previous/`.
 
+## Editing by hand
+
+On the review screen, each clip also has tabs for quick fixes that do not need Claude and are rendered right away:
+
+- **Trim**: move the start and the end of the clip.
+- **Subtitles**: fix or remove a word.
+- **Text**: change the texts of the clip (hook, title, description).
+- **Ask the agent**: the box described above, for anything else.
+
+**Undo** goes back one change at a time, whether you made it by hand or Claude did. During a review the replaced versions are kept aside; when you press "Finished", only the version from before the review is kept in `previous/`.
+
 ## Preferences
 
 In the app, the **Preferences** button (top of the window) sets how your clips look and how they are edited, once, without asking Claude every time:
