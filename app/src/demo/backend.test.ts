@@ -279,3 +279,55 @@ describe("demo backend", () => {
     expect(joinPath("/home/x/demo", "out/a.mp4")).toBe("/home/x/demo/out/a.mp4");
   });
 });
+
+describe("demo manual edits", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  async function reviewing() {
+    const s = await boot("review");
+    expect(s.events.some(([n]) => n === "clips")).toBe(true);
+    const clip = s.events.find(([n]) => n === "clips")![1].clips[0];
+    return { api: s.demo.api, clip };
+  }
+  const settle = async <T>(p: Promise<T>) => {
+    await vi.runAllTimersAsync();
+    return p;
+  };
+
+  it("demo_edit_trim_changes_duration_and_undo", async () => {
+    const { api, clip } = await reviewing();
+    const a = await settle(api.editClip(clip.id, { op: "trim", edge: "end", delta: 2 }));
+    expect(a.duration).toBe(clip.duration + 2);
+    expect(a.undo).toBe(1);
+    const b = await settle(api.editClip(clip.id, { op: "trim", edge: "start", delta: -1 }));
+    expect(b.duration).toBe(clip.duration + 3);
+    expect(b.undo).toBe(2);
+    const back = await settle(api.undoClip(clip.id));
+    expect(back.duration).toBe(clip.duration + 2);
+    expect(back.undo).toBe(1);
+  });
+
+  it("demo_trim_past_180_s_is_refused", async () => {
+    const { api, clip } = await reviewing();
+    const p = api.editClip(clip.id, { op: "trim", edge: "end", delta: 200 });
+    const caught = p.catch((e) => e);
+    await vi.runAllTimersAsync();
+    expect(await caught).toBe("Demo: trim refused");
+  });
+
+  it("demo_undo_at_zero_rejects", async () => {
+    const { api, clip } = await reviewing();
+    const p = api.undoClip(clip.id).catch((e) => e);
+    await vi.runAllTimersAsync();
+    expect(await p).toMatch(/Demo/);
+  });
+
+  it("demo_clip_words_has_an_auto_cue", async () => {
+    const { api, clip } = await reviewing();
+    const { cues } = await settle(api.clipWords(clip.id));
+    expect(cues.length).toBeGreaterThanOrEqual(10);
+    expect(cues.some((c) => c.state === "auto")).toBe(true);
+    expect(cues.some((c) => c.state === "fixed")).toBe(true);
+  });
+});
