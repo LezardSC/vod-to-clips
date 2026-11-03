@@ -1,0 +1,152 @@
+import json
+
+import pytest
+
+from conftest import recipe_dict
+from factory import cli, history
+from factory.cli import main
+from factory.media import probe
+from factory.output import load_rendered, publish
+from factory.render import RenderError, render_clip
+from factory.schemas import Recipe
+from test_render import wd, write_recipe  # noqa: F401  (fixture)
+
+
+def _run(wd, tmp_path, *args):
+    n = 2 if args[0] == "history" else 1  # `history <action> <vod>`
+    return main([*args[:n], str(wd.vod), *args[n:]], work_root=tmp_path / "work")
+
+
+def _recipe(wd):
+    return json.loads(wd.recipe(1).read_text())
+
+
+def _publish_current(wd, tmp_path, data=b"old"):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(data)
+    return publish(wd, 1, video, Recipe.model_validate_json(wd.recipe(1).read_text()))
+
+
+@pytest.fixture
+def published(wd, tmp_path):
+    write_recipe(wd)
+    _publish_current(wd, tmp_path)
+    return wd
+
+
+@pytest.fixture
+def fake_render(monkeypatch, tmp_path):
+    def render(wd, moment_id):
+        return _publish_current(wd, tmp_path, data=b"new")
+    monkeypatch.setattr(cli, "render_clip", render)
+
+
+TRIM = '{"op":"trim","edge":"end","delta":0.5}'
+
+
+def test_edit_trim_prints_card_with_undo_1(published, tmp_path, capsys, fake_render):
+    capsys.readouterr()
+    assert _run(published, tmp_path, "edit", "1", TRIM) == 0
+    card = json.loads(capsys.readouterr().out)
+    assert set(card) == {"id", "file", "title", "description", "duration", "undo"}
+    assert card["id"] == 1 and card["undo"] == 1 and card["duration"] == 8.5
+    assert _recipe(published)["spans"][-1]["end"] == 9.5
+
+
+def test_edit_invalid_json_exit_2_files_unchanged(published, tmp_path, capsys):
+    before = published.recipe(1).read_bytes()
+    for bad in ("{nope", '{"op":"zoom"}'):
+        assert _run(published, tmp_path, "edit", "1", bad) == 2
+    assert "invalid edit" in capsys.readouterr().err
+    assert published.recipe(1).read_bytes() == before
+    assert history.steps(published, 1) == 0
+
+
+def test_edit_refused_trim_leaves_no_history_entry(published, tmp_path, capsys):
+    before = published.recipe(1).read_bytes()
+    assert _run(published, tmp_path, "edit", "1", '{"op":"trim","edge":"start","delta":99}') == 2
+    assert capsys.readouterr().err.strip()
+    assert published.recipe(1).read_bytes() == before
+    assert history.steps(published, 1) == 0
+
+
+def test_edit_render_failure_restores_files(published, tmp_path, capsys, monkeypatch):
+    def boom(wd, moment_id):
+        raise RenderError("render exploded")
+    monkeypatch.setattr(cli, "render_clip", boom)
+    before = published.recipe(1).read_bytes()
+    clip = load_rendered(published).clips[1].mp4
+    assert _run(published, tmp_path, "edit", "1", TRIM) == 2
+    assert "render exploded" in capsys.readouterr().err
+    assert published.recipe(1).read_bytes() == before
+    assert history.steps(published, 1) == 0
+    assert load_rendered(published).clips[1].mp4 == clip
+
+
+def test_edit_title_uses_retitle_no_render(published, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "render_clip", lambda *a: pytest.fail("no render for a title"))
+    assert _run(published, tmp_path, "edit", "1", '{"op":"text","field":"post_title","text":"Autre titre"}') == 0
+    card = json.loads(capsys.readouterr().out)
+    assert card["title"] == "Autre titre" and card["undo"] == 1
+    assert card["file"].endswith("01_autre-titre.mp4")
+
+
+def test_edit_noop_adds_no_undo_step(published, tmp_path, capsys):
+    assert _run(published, tmp_path, "edit", "1", '{"op":"text","field":"post_title","text":"Le titre test"}') == 0
+    assert json.loads(capsys.readouterr().out)["undo"] == 0
+
+
+def test_history_undo_prints_card(published, tmp_path, capsys, fake_render):
+    assert _run(published, tmp_path, "edit", "1", TRIM) == 0
+    capsys.readouterr()
+    assert _run(published, tmp_path, "history", "undo", "1") == 0
+    card = json.loads(capsys.readouterr().out)
+    assert card["undo"] == 0 and card["duration"] == 8.0
+    assert _recipe(published)["spans"][-1]["end"] == 9.0
+
+
+def test_history_undo_nothing_exit_2(published, tmp_path, capsys):
+    assert _run(published, tmp_path, "history", "undo", "1") == 2
+    assert capsys.readouterr().err.strip()
+
+
+def test_history_snapshot_then_prune(published, tmp_path, capsys):
+    assert _run(published, tmp_path, "history", "snapshot") == 0
+    assert history.steps(published, 1) == 1
+    assert _run(published, tmp_path, "history", "prune") == 0
+    assert capsys.readouterr().out == ""  # the round changed nothing
+    assert history.steps(published, 1) == 0
+    assert _run(published, tmp_path, "history", "snapshot", "--ids", "1") == 0
+    _recipe_new = _recipe(published)
+    _recipe_new["post_title"] = "Changed"
+    published.recipe(1).write_text(json.dumps(_recipe_new))
+    assert _run(published, tmp_path, "history", "prune") == 0
+    assert capsys.readouterr().out.strip() == "kept: 1"
+    assert history.steps(published, 1) == 1
+
+
+def test_history_finish_prints_kept_versions(published, tmp_path, capsys, fake_render):
+    assert _run(published, tmp_path, "edit", "1", TRIM) == 0
+    capsys.readouterr()
+    assert _run(published, tmp_path, "history", "finish") == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("kept: ") and "previous" in lines[0]
+    assert history.steps(published, 1) == 0
+
+
+def test_history_finish_without_workdir_ok(mono_track_vod, tmp_path, capsys):
+    assert main(["history", "finish", str(mono_track_vod)], work_root=tmp_path / "nowork") == 0
+    out = capsys.readouterr()
+    assert out.out == "" and out.err == ""
+
+
+@pytest.mark.slow
+def test_edit_end_renders_longer_clip(wd, tmp_path, capsys):
+    write_recipe(wd)
+    first = render_clip(wd, 1)
+    before = probe(first).duration
+    capsys.readouterr()
+    assert _run(wd, tmp_path, "edit", "1", TRIM) == 0
+    card = json.loads(capsys.readouterr().out)
+    from pathlib import Path
+    assert abs(probe(Path(card["file"])).duration - (before + 0.5)) < 0.1

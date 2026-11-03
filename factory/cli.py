@@ -13,10 +13,11 @@ from .lang import tr
 from .media import FfmpegError, frame_sheets
 from .paths import WorkDir, local_path, open_path
 from .prepare import STEPS
-from . import output
+from . import history, output
+from .edits import EditError, apply_edit
 from .output import OutputError
 from .render import RenderError, render_clip
-from .schemas import Layout, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
+from .schemas import ClipEditRequest, Layout, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
 from .subtitles import apply_edits, clip_segments, clip_words, subtitle_cues
 from .transcribe import merge_window, retranscribe_window
 from .transcript import load as load_transcript
@@ -95,6 +96,17 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("retitle", help="apply a changed title/description to a published clip")
     s.add_argument("vod")
     s.add_argument("id", type=int)
+
+    s = sub.add_parser("edit", help="apply one manual edit (JSON) to a published clip and re-render it")
+    s.add_argument("vod")
+    s.add_argument("id", type=int)
+    s.add_argument("edit", help='a ClipEdit object, e.g. {"op":"trim","edge":"end","delta":0.5}')
+
+    s = sub.add_parser("history", help="the undo history of the published clips")
+    s.add_argument("action", choices=["snapshot", "prune", "undo", "finish"])
+    s.add_argument("vod")
+    s.add_argument("id", nargs="?", type=int)
+    s.add_argument("--ids", default="")
 
     s = sub.add_parser("diff", help="what changed in a clip's recipe and subtitle edits since its last render")
     s.add_argument("vod")
@@ -272,6 +284,17 @@ def _clip_card(wd: WorkDir, i: int, snapshot: dict | None) -> tuple[str, str, fl
     return "", "", 0.0
 
 
+def _card(wd: WorkDir, i: int, clip) -> dict:
+    """The clip card the app reads: one published clip, with how many changes of it can be undone."""
+    title, description, duration = _clip_card(wd, i, clip.recipe)
+    return {"id": i, "file": clip.mp4, "title": title, "description": description, "duration": duration,
+            "undo": history.steps(wd, i)}
+
+
+def _print_card(wd: WorkDir, i: int) -> None:
+    print(json.dumps(_card(wd, i, output.load_rendered(wd).clips[i]), ensure_ascii=False))
+
+
 def _cmd_clips(args, wd: WorkDir) -> int:
     # Machine-read by the app: JSON, never translated. Never fails on a bad file: the app needs the list to reopen.
     moments = 0
@@ -286,8 +309,7 @@ def _cmd_clips(args, wd: WorkDir) -> int:
                 moments = 0
     clips = []
     for i, c in sorted(output.load_rendered(wd).clips.items()):
-        title, description, duration = _clip_card(wd, i, c.recipe)
-        clips.append({"id": i, "file": c.mp4, "title": title, "description": description, "duration": duration})
+        clips.append(_card(wd, i, c))
     print(json.dumps({"moments": moments, "clips": clips}, ensure_ascii=False))
     return 0
 
@@ -313,6 +335,67 @@ def _cmd_retitle(args, wd: WorkDir) -> int:
     try:
         print(f"clip {args.id}: {output.retitle(wd, args.id)}")
     except OutputError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    return 0
+
+
+def _cmd_edit(args, wd: WorkDir) -> int:
+    """One manual edit of a published clip. Any failure before the new clip is published puts every file back."""
+    try:
+        edit = ClipEditRequest.model_validate({"edit": json.loads(args.edit)}).edit
+    except ValueError as e:  # bad JSON or an edit that does not validate: nothing was touched
+        print(tr(f"modification invalide : {e}", f"invalid edit: {e}"), file=sys.stderr)
+        return 2
+    i = args.id
+    if i not in output.load_rendered(wd).clips:
+        print(tr(f"clip {i} : aucun clip publié", f"clip {i}: no published clip"), file=sys.stderr)
+        return 2
+    try:
+        history.snapshot(wd, i, "manual")
+    except (history.HistoryError, OutputError) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    try:
+        nxt = apply_edit(wd, i, edit)
+        if nxt == "render":
+            render_clip(wd, i)
+        elif nxt == "retitle":
+            output.retitle(wd, i)
+    except (EditError, SchemaError, RenderError, OutputError, FfmpegError) as e:
+        history.rollback(wd, i)  # nothing was published: the files and the clip go back
+        print(str(e), file=sys.stderr)
+        return 2
+    if nxt == "none":  # nothing changed: no undo step for it
+        history.rollback(wd, i)
+    else:
+        history.close(wd, i)
+    _print_card(wd, i)
+    return 0
+
+
+def _cmd_history(args, wd: WorkDir) -> int:
+    try:
+        if args.action == "snapshot":
+            ids = _parse_ids(args.ids, "--ids") if args.ids else sorted(output.load_rendered(wd).clips)
+            if ids is None:
+                return 2
+            for i in sorted(ids):
+                history.snapshot(wd, i, "agent")
+        elif args.action == "prune":
+            kept = history.prune(wd)
+            if kept:
+                print("kept: " + ",".join(str(i) for i in kept))
+        elif args.action == "undo":
+            if args.id is None:
+                print(tr("history undo : numéro de clip manquant", "history undo: clip number missing"), file=sys.stderr)
+                return 2
+            history.undo(wd, args.id)
+            _print_card(wd, args.id)
+        else:
+            for path in history.finish(wd):
+                print(f"kept: {path}")
+    except (history.HistoryError, OutputError) as e:
         print(str(e), file=sys.stderr)
         return 2
     return 0
@@ -500,7 +583,7 @@ COMMANDS = {"prepare": _cmd_prepare, "layouts": _cmd_layouts, "page": _cmd_page,
             "extract": _cmd_extract, "prefs": _cmd_prefs, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
             "retranscribe": _cmd_retranscribe, "cliptime": _cmd_cliptime, "frames": _cmd_frames,
             "demo-snapshot": _cmd_demo_snapshot, "clips": _cmd_clips, "retire": _cmd_retire,
-            "retitle": _cmd_retitle, "diff": _cmd_diff, "prune-subs": _cmd_prune_subs}
+            "retitle": _cmd_retitle, "diff": _cmd_diff, "edit": _cmd_edit, "history": _cmd_history, "prune-subs": _cmd_prune_subs}
 
 
 _FORCE_STEPS = {"prepare": STEPS, "layouts": ["layouts"]}
@@ -532,6 +615,8 @@ def main(argv: list[str] | None = None, work_root: Path | None = None) -> int:
         return 2
     # Only prepare makes a cache: the other commands need one and must not leave an empty one behind.
     wd = WorkDir(vod, root=work_root) if args.cmd == "prepare" else WorkDir.existing(vod, root=work_root)
+    if wd is None and args.cmd == "history" and args.action == "finish":
+        return 0  # nothing was ever prepared, so there is no history to close
     if wd is None:
         print(tr("pas de cache pour cette VOD : lancer `prepare` d'abord", "no cache for this VOD: run `prepare` first"),
               file=sys.stderr)

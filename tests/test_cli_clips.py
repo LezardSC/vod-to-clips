@@ -113,3 +113,12 @@ def test_retitle_snapshot_keeps_the_rendered_video_fields(wd, tmp_path, capsys):
     capsys.readouterr()
     assert _run(wd, tmp_path, "diff", "1") == 0
     assert "start: 1.00 -> 2.00" in capsys.readouterr().out
+
+
+def test_clips_lists_undo_count(wd, tmp_path, capsys):
+    from factory import history
+    _pub(wd, tmp_path, 1, "Un")
+    _pub(wd, tmp_path, 2, "Deux")
+    history.snapshot(wd, 1, "agent")
+    assert _run(wd, tmp_path, "clips") == 0
+    assert [(c["id"], c["undo"]) for c in json.loads(capsys.readouterr().out)["clips"]] == [(1, 1), (2, 0)]
