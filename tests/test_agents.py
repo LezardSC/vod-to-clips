@@ -74,3 +74,13 @@ def test_clip_editor_reads_the_preferences():
     for word in ("waived", "dead_time", "zoom_count", '"hook": ""'):
         assert word in text, word
     assert "~3 s" not in text  # the dead time comes from the preferences now
+
+
+def test_subtitle_checker_keeps_streamer_entries():
+    text = (AGENTS / "subtitle-checker.md").read_text(encoding="utf-8")
+    assert "`streamer`" in text and "never add, change or remove" in text
+
+
+def test_clip_editor_revision_keeps_hand_edits():
+    text = (AGENTS / "clip-editor.md").read_text(encoding="utf-8")
+    assert "edited by hand" in text.split("## Revision")[1]

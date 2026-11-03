@@ -49,6 +49,10 @@ Flag: "violer", "viol"…, slurs like "enculé", "pd". Stays: "putain", "merde",
 
 Flag: "rape"…, "kys" / "kill yourself", "pedo"…, porn terms, slurs (racist, homophobic). Stays: "fuck", "shit", "damn", "I died", "he got killed" (in a game).
 
+## Words edited by hand
+
+`<WD>/subs/<id>.json` may hold a `streamer` list: start times of words the streamer edited or cleared by hand in the app. Those entries are the streamer's: never add, change or remove a `fixes`, `censor` or `drop` entry at those times, and keep the `streamer` list as it is (only the app writes it).
+
 ## Output
 
 For each id write `<WD>/subs/<id>.json` (write `{"moment_id": <id>}` when nothing needs changing):
