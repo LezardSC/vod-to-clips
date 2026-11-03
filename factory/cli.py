@@ -14,7 +14,7 @@ from .media import FfmpegError, frame_sheets
 from .paths import WorkDir, local_path, open_path
 from .prepare import STEPS
 from . import history, output
-from .edits import EditError, apply_edit
+from .edits import apply_edit
 from .output import OutputError
 from .render import RenderError, render_clip
 from .schemas import ClipEditRequest, Layout, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
@@ -340,6 +340,10 @@ def _cmd_retitle(args, wd: WorkDir) -> int:
     return 0
 
 
+def _message(e: BaseException) -> str:
+    return str(e) or type(e).__name__
+
+
 def _cmd_edit(args, wd: WorkDir) -> int:
     """One manual edit of a published clip. Any failure before the new clip is published puts every file back."""
     try:
@@ -362,9 +366,13 @@ def _cmd_edit(args, wd: WorkDir) -> int:
             render_clip(wd, i)
         elif nxt == "retitle":
             output.retitle(wd, i)
-    except (EditError, SchemaError, RenderError, OutputError, FfmpegError) as e:
-        history.rollback(wd, i)  # nothing was published: the files and the clip go back
-        print(str(e), file=sys.stderr)
+    except Exception as e:  # any failure, a locked file included: nothing was published, the files and the clip go back
+        message = _message(e)
+        try:
+            history.rollback(wd, i)
+        except Exception as r:  # the edit's own failure stays the main message
+            message += "\n" + tr(f"la restauration a aussi échoué : {_message(r)}", f"restoring also failed: {_message(r)}")
+        print(message, file=sys.stderr)
         return 2
     if nxt == "none":  # nothing changed: no undo step for it
         history.rollback(wd, i)
@@ -395,8 +403,8 @@ def _cmd_history(args, wd: WorkDir) -> int:
         else:
             for path in history.finish(wd):
                 print(f"kept: {path}")
-    except (history.HistoryError, OutputError) as e:
-        print(str(e), file=sys.stderr)
+    except Exception as e:  # undo's re-render can fail too: a plain message for the card, never a traceback
+        print(_message(e), file=sys.stderr)
         return 2
     return 0
 
