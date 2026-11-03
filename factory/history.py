@@ -2,7 +2,8 @@
 and, once it is replaced, the clip's video from before the change.
 
 Layout: <WD>/history/<id>/<n>/ (n = 1, 2, … oldest first) with entry.json {"mp4", "kind", "open"}, recipe.json,
-subs.json (absent if the clip had none), layout.json, moment.json (its entry of moments.json) and video.mp4.
+subs.json (absent if the clip had none), layout.json, moment.json (its entry of moments.json), rendered.json (the
+clip's record in <WD>/rendered.json, absent if it had none) and video.mp4.
 An entry is open while its change is being made: a publish then moves the replaced clip into it.
 """
 
@@ -20,6 +21,8 @@ from .schemas import ClipFiles, Recipe
 _FILES = ("recipe.json", "subs.json", "layout.json")
 _MOMENT = "moment.json"
 _VIDEO = "video.mp4"
+_RECORD = "rendered.json"
+_UNDONE = "undone.mp4"  # the clip an undo is replacing, for the instant between its two moves
 
 State = dict[str, str | None]  # file name in an entry -> its text, None when the clip has no such file
 
@@ -163,6 +166,27 @@ def _drop(wd: WorkDir, moment_id: int, entry: Path) -> None:
         d.rmdir()
 
 
+def _record(entry: Path) -> ClipFiles | None:
+    """The clip's rendered.json record when the entry was made."""
+    path = entry / _RECORD
+    return ClipFiles.model_validate_json(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _put_clip_back(wd: WorkDir, moment_id: int, video: Path, record: ClipFiles | None) -> None:
+    """A publish into this entry failed partway, or must be taken back: `video` (the clip set aside) becomes the
+    current clip again, under `record`. A path taken since goes to previous/ instead, so nothing is lost."""
+    if record is None or not video.exists():
+        return
+    mp4 = Path(record.mp4)
+    if mp4.exists():
+        output._keep_version(wd.output_dir, mp4.stem, video, keep=output._move_across)
+        return
+    output._move_across(video, mp4)
+    rec = output._read_rendered(wd)
+    rec.clips[moment_id] = record
+    output.save_rendered(wd, rec)
+
+
 # --- the history ------------------------------------------------------------------------------------------------
 
 def snapshot(wd: WorkDir, moment_id: int, kind: Literal["manual", "agent"]) -> int:
@@ -180,6 +204,8 @@ def snapshot(wd: WorkDir, moment_id: int, kind: Literal["manual", "agent"]) -> i
         for name, text in state.items():
             if text is not None:
                 (entry / name).write_text(text, encoding="utf-8")
+        if clip is not None:
+            (entry / _RECORD).write_text(clip.model_dump_json(indent=2), encoding="utf-8")
         _set_meta(entry, {"mp4": clip.mp4 if clip else None, "kind": kind, "open": True})
     except BaseException:
         _drop(wd, moment_id, entry)
@@ -231,10 +257,12 @@ def prune(wd: WorkDir) -> list[int]:
 
 
 def rollback(wd: WorkDir, moment_id: int) -> None:
-    """A manual edit failed before its clip was published: put the clip's files back and forget the entry."""
+    """A manual edit failed: put the clip's files back, and its clip if the failed publish had set it aside in the
+    entry, then forget the entry."""
     entry = _newest(wd, moment_id)
     if entry is None:
         return
+    _put_clip_back(wd, moment_id, entry / _VIDEO, _record(entry))
     _put_back(wd, moment_id, _saved(entry))
     _drop(wd, moment_id, entry)
 
@@ -259,7 +287,7 @@ def undo(wd: WorkDir, moment_id: int) -> Path:
         if target.exists() and target != current:
             raise output.OutputError(tr(f"{target.name} existe déjà", f"{target.name} already exists"))
         if video.exists():
-            undone = entry / "undone.mp4"
+            undone = entry / _UNDONE
             if current is not None:
                 output._move_across(current, undone)
             try:
@@ -285,18 +313,34 @@ def undo(wd: WorkDir, moment_id: int) -> Path:
         try:
             target = render_clip(wd, moment_id)
         except BaseException:
-            if video.exists() and current is not None and not current.exists():
-                output._move_across(video, current)
+            _put_clip_back(wd, moment_id, video, clip)
             _put_back(wd, moment_id, before)
             _set_meta(entry, meta)
             raise
 
-    rec = output._read_rendered(wd)
-    rec.clips[moment_id] = ClipFiles(mp4=str(target), recipe=recipe.model_dump(),
-                                     subs=output._read_subs(wd, moment_id))
-    output.save_rendered(wd, rec)
+    if not rerender:  # a render recorded its own clip
+        # The record from before the change: it may lag behind the files when they had changes not rendered yet.
+        record = _record(entry) or ClipFiles(mp4=str(target), recipe=recipe.model_dump(),
+                                             subs=output._read_subs(wd, moment_id))
+        rec = output._read_rendered(wd)
+        rec.clips[moment_id] = record.model_copy(update={"mp4": str(target)})
+        output.save_rendered(wd, rec)
     _drop(wd, moment_id, entry)
     return target
+
+
+def _recover_undone(wd: WorkDir, moment_id: int) -> None:
+    """An undo whose moves failed both ways left the current clip in its entry: put it back at its path (OutputError,
+    history kept, when that cannot be done)."""
+    for entry in _entries(wd, moment_id):
+        undone = entry / _UNDONE
+        if not undone.exists():
+            continue
+        clip = output._read_rendered(wd).clips.get(moment_id)
+        if clip is None or Path(clip.mp4).exists():
+            raise output.OutputError(tr(f"clip {moment_id} : {undone} n'a pas pu être remis à sa place, le récupérer à la main",
+                                        f"clip {moment_id}: {undone} could not be put back, recover it by hand"))
+        output._move_across(undone, Path(clip.mp4))
 
 
 def finish(wd: WorkDir) -> list[Path]:
@@ -304,6 +348,7 @@ def finish(wd: WorkDir) -> list[Path]:
     other replaced version is deleted with the history. Returns the paths moved to previous/."""
     moved: list[Path] = []
     for i in _clip_ids(wd):
+        _recover_undone(wd, i)
         # The first entry holding a video: earlier entries changed only the title, so this is the clip from before
         # the session (under the name it had when it was replaced).
         for entry in _entries(wd, i):
