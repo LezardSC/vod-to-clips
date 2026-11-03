@@ -3,6 +3,7 @@
 //! Rust runs the long mechanical steps itself (no tokens spent waiting); claude decides
 //! everything creative. Each step runs on its own thread; only one runs at a time.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -230,6 +231,8 @@ struct Inner {
     cfg: Config,
     sink: Sink,
     state: Mutex<State>,
+    /// Manual commands run one at a time, in the order they came.
+    edit_lock: Mutex<()>,
 }
 
 struct State {
@@ -239,6 +242,10 @@ struct State {
     child: Option<Running>,
     job: Option<Job>,
     lang: Lang,
+    /// Manual commands (edit, undo, finish…) running or waiting their turn: no step starts meanwhile.
+    manual: u32,
+    /// Clips edited or undone by hand since the last agent round, for the next round's message.
+    hand_edited: BTreeSet<u32>,
 }
 
 enum Running {
@@ -326,14 +333,82 @@ impl Pipeline {
             child: None,
             job: None,
             lang: cfg.lang,
+            manual: 0,
+            hand_edited: BTreeSet::new(),
         };
         Pipeline {
             inner: Arc::new(Inner {
                 cfg,
                 sink,
                 state: Mutex::new(state),
+                edit_lock: Mutex::new(()),
             }),
         }
+    }
+
+    /// The words of clip `id` (`factory subs <vod> <id> --json`).
+    pub fn clip_words(&self, id: u32) -> Result<String, String> {
+        self.manual(|vod| vec!["subs".into(), vod, id.to_string(), "--json".into()])
+    }
+
+    /// Applies a manual edit to clip `id` and returns its new card (`factory edit`).
+    pub fn edit_clip(&self, id: u32, edit: String) -> Result<String, String> {
+        let card = self.manual(|vod| vec!["edit".into(), vod, id.to_string(), edit])?;
+        self.inner.lock().hand_edited.insert(id);
+        Ok(card)
+    }
+
+    /// Undoes the last change to clip `id` and returns its card (`factory history undo`).
+    pub fn undo_clip(&self, id: u32) -> Result<String, String> {
+        let card = self.manual(|vod| vec!["history".into(), "undo".into(), vod, id.to_string()])?;
+        self.inner.lock().hand_edited.insert(id);
+        Ok(card)
+    }
+
+    /// Ends the review: the versions from before it go to `previous/`, the history goes.
+    pub fn finish_review(&self) -> Result<(), String> {
+        self.manual(|vod| vec!["history".into(), "finish".into(), vod])
+            .map(|_| ())
+    }
+
+    /// The app closes: ends the review of the current VOD, unless a step or a manual command
+    /// still runs (the next opening of the VOD finishes its leftover history then).
+    pub fn finish_on_exit(&self) {
+        let vod = {
+            let st = self.inner.lock();
+            if st.busy || st.manual > 0 {
+                return;
+            }
+            match st.job.as_ref() {
+                Some(job) => job.vod.clone(),
+                None => return,
+            }
+        };
+        let _ = self
+            .inner
+            .untracked(&["history".into(), "finish".into(), vod]);
+    }
+
+    /// Runs a `factory` command for the current job's VOD outside any step: refused while a
+    /// step runs, queued behind the other manual commands, not killed by `cancel`, silent.
+    /// Its stdout, or the end of its stderr.
+    fn manual(&self, args: impl FnOnce(String) -> Vec<String>) -> Result<String, String> {
+        let vod = {
+            let mut st = self.inner.lock();
+            if st.busy {
+                return Err(busy().into());
+            }
+            let vod = st.job.as_ref().ok_or(no_conversation())?.vod.clone();
+            st.manual += 1;
+            vod
+        };
+        let _running = ManualRun(&self.inner);
+        let _turn = self
+            .inner
+            .edit_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.inner.untracked(&args(vod))
     }
 
     /// Prepares the VOD, then starts the conversation, or offers the choice of where to resume
@@ -375,15 +450,23 @@ impl Pipeline {
         phase: Option<Phase>,
         kept: Option<Vec<u32>>,
     ) -> Result<(), String> {
-        let (session, start, retire) = {
+        let (session, start, retire, review) = {
             let st = self.inner.lock();
             if st.busy {
                 return Err(busy().into());
             }
+            if st.manual > 0 {
+                return Err(rendering().into());
+            }
             let job = st.job.as_ref().ok_or(no_conversation())?;
             // On a reopened VOD, the clips of moments left out leave the review.
             let retire = kept.filter(|_| job.start.is_some());
-            (job.session.clone(), job.round_start(), retire)
+            (
+                job.session.clone(),
+                job.round_start(),
+                retire,
+                job.clips_shown.then(|| job.vod.clone()),
+            )
         };
         // Without a session, a reopened VOD gets one on the first message.
         if session.is_none() && start.is_none() {
@@ -398,21 +481,23 @@ impl Pipeline {
                     busy: true,
                 }),
             }
-            let text = not_a_flag(one_line(&text));
+            let mut text = not_a_flag(one_line(&text));
             if let Some(ids) = retire {
                 inner.retire(Some(&ids))?;
                 if inner.cancelled() {
                     return Ok(Outcome::rest(Phase::Idle));
                 }
             }
-            let session = match session {
-                Some(session) => session,
-                None => match inner.bootstrap(start.expect("checked above"))? {
-                    Some(session) => session,
-                    None => return Ok(Outcome::rest(Phase::Idle)),
-                },
+            let Some(vod) = review else {
+                return inner.round(text, session, start);
             };
-            inner.converse(text, Some(session))
+            // A review round: every clip gets an undo entry, kept only for the clips it changed.
+            let edited = std::mem::take(&mut inner.lock().hand_edited);
+            text.push_str(&hand_edited_note(&edited));
+            inner.history_quietly("snapshot", &vod);
+            let outcome = inner.round(text, session, start);
+            inner.history_quietly("prune", &vod);
+            outcome
         })
     }
 
@@ -450,6 +535,9 @@ impl Pipeline {
             if st.busy {
                 return Err(busy().into());
             }
+            if st.manual > 0 {
+                return Err(rendering().into());
+            }
             st.busy = true;
             st.cancelled = false;
         }
@@ -484,6 +572,31 @@ fn no_conversation() -> &'static str {
         "Aucune conversation en cours : choisis d'abord une VOD.",
         "No conversation in progress: pick a VOD first.",
     )
+}
+
+fn rendering() -> &'static str {
+    tr(
+        "Un clip est en cours de rendu : attends qu'il finisse.",
+        "A clip is rendering: wait for it to finish.",
+    )
+}
+
+/// Counts a manual command from its queueing to its end.
+struct ManualRun<'a>(&'a Inner);
+
+impl Drop for ManualRun<'_> {
+    fn drop(&mut self) {
+        self.0.lock().manual -= 1;
+    }
+}
+
+/// What the agent is told of the clips edited by hand since its last round (English, for claude).
+fn hand_edited_note(ids: &BTreeSet<u32>) -> String {
+    if ids.is_empty() {
+        return String::new();
+    }
+    let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
+    format!(" Edited by hand since the last round: {}.", ids.join(", "))
 }
 
 fn busy() -> &'static str {
@@ -530,6 +643,15 @@ impl Inner {
     }
 
     fn run_job(&self, vod: String, twitch: Option<String>) -> Result<Outcome, Failure> {
+        let previous = {
+            let mut st = self.lock();
+            st.hand_edited.clear();
+            st.job.as_ref().map(|job| job.vod.clone())
+        };
+        // Starting another VOD ends the review of the previous one.
+        if let Some(previous) = previous.filter(|p| *p != vod) {
+            self.history_quietly("finish", &previous);
+        }
         self.set_phase(Phase::Preparing);
         let mut args = vec!["prepare".to_owned(), vod.clone()];
         if let Some(link) = &twitch {
@@ -557,6 +679,8 @@ impl Inner {
                 &out.stdout,
             )
         })?;
+        // A review the app never finished (a crash) ends before the VOD is reopened.
+        self.history_quietly("finish", &vod);
         self.lock().job = Some(Job {
             vod: vod.clone(),
             twitch: twitch.clone(),
@@ -652,6 +776,49 @@ impl Inner {
                 self.converse(prompt, None)
             }
         }
+    }
+
+    /// The user's message, through `session`, or a new session opened at `start` without one.
+    fn round(
+        &self,
+        text: String,
+        session: Option<String>,
+        start: Option<Start>,
+    ) -> Result<Outcome, Failure> {
+        let session = match session {
+            Some(session) => session,
+            None => match self.bootstrap(start.expect("checked in send"))? {
+                Some(session) => session,
+                None => return Ok(Outcome::rest(Phase::Idle)),
+            },
+        };
+        self.converse(text, Some(session))
+    }
+
+    /// Runs `factory history <action> <vod>`; a failure only shows as a progress line.
+    fn history_quietly(&self, action: &str, vod: &str) {
+        let args = ["history".to_owned(), action.to_owned(), vod.to_owned()];
+        if let Err(e) = self.untracked(&args) {
+            self.emit(Event::Progress(e));
+        }
+    }
+
+    /// Runs a `factory` command `cancel` does not kill, without progress lines: its stdout,
+    /// or the end of its stderr.
+    fn untracked(&self, args: &[String]) -> Result<String, String> {
+        let out = self.run_factory(args, false).map_err(|f| match f.detail {
+            Some(detail) => format!("{} {detail}", f.message),
+            None => f.message,
+        })?;
+        if out.ok {
+            return Ok(out.stdout.trim_end().to_owned());
+        }
+        let why = tail(&out.stderr).trim();
+        Err(if why.is_empty() {
+            tr("VOD to Clips a échoué.", "VOD to Clips failed.").to_owned()
+        } else {
+            why.to_owned()
+        })
     }
 
     /// Moves this VOD's rendered clips to `previous/`, all of them or all but `keep`.
@@ -985,6 +1152,12 @@ impl Inner {
 
     /// Runs one `factory` command; its stderr lines are forwarded as progress.
     fn factory(&self, args: &[String]) -> Result<FactoryOut, Failure> {
+        self.run_factory(args, true)
+    }
+
+    /// Runs one `factory` command. `track`: `cancel` kills it and its stderr lines are
+    /// forwarded as progress.
+    fn run_factory(&self, args: &[String], track: bool) -> Result<FactoryOut, Failure> {
         let (program, lead) = &self.cfg.factory;
         let mut cmd = proc::hidden(program);
         cmd.args(lead)
@@ -1005,7 +1178,13 @@ impl Inner {
                 e.to_string(),
             )
         })?;
-        self.track(Running::Factory(tree));
+        // Untracked, the tree lives until the child is done.
+        let _tree = if track {
+            self.track(Running::Factory(tree));
+            None
+        } else {
+            Some(tree)
+        };
         let mut stdout = child.stdout.take().expect("piped stdout");
         let reader = thread::spawn(move || {
             let mut buf = Vec::new();
@@ -1017,12 +1196,16 @@ impl Inner {
             let Ok(line) = line else { break };
             let line = String::from_utf8_lossy(&line).trim_end().to_owned();
             if !line.is_empty() {
-                self.emit(Event::Progress(line.clone()));
+                if track {
+                    self.emit(Event::Progress(line.clone()));
+                }
                 stderr.push(line);
             }
         }
         let status = child.wait();
-        self.lock().child = None;
+        if track {
+            self.lock().child = None;
+        }
         Ok(FactoryOut {
             ok: status.is_ok_and(|s| s.success()),
             stdout: reader.join().unwrap_or_default(),
@@ -2062,5 +2245,201 @@ mod tests {
             start_prompt("v.mp4", None, Lang::En, Some(Start::New)),
             "/clips \"v.mp4\" --gui --lang en --start new"
         );
+    }
+
+    /// Each `factory` call as `arg arg …`, in order (both fakes' log formats).
+    fn factory_calls(env: &Env) -> Vec<String> {
+        let mut calls = Vec::new();
+        let mut args: Vec<&str> = Vec::new();
+        let log = env.log();
+        let mut prev = "";
+        for line in log.lines() {
+            if cfg!(windows) {
+                if line.starts_with("FACTORY_LANG=") {
+                    calls.push(prev.replace('"', ""));
+                }
+                prev = line;
+            } else if line == "--" {
+                calls.push(args.join(" "));
+                args.clear();
+            } else if !line.contains('|') && !line.contains("FACTORY_LANG=") {
+                args.push(line);
+            }
+        }
+        calls
+    }
+
+    /// A job reviewing its clips, reopened on a VOD with one clip.
+    fn reviewing(env: &mut Env) -> (Pipeline, Receiver<Event>) {
+        env.set_clips(ONE_CLIP);
+        let (p, rx) = choosing(env);
+        p.resume_job(Start::Clips).unwrap();
+        assert_eq!(last_phase(&until_rest(&rx)), Phase::Reviewing);
+        (p, rx)
+    }
+
+    const CARD: &str =
+        r#"{"id":1,"file":"x","title":"t","description":"d","duration":42.5,"undo":1}"#;
+
+    #[test]
+    fn edit_clip_runs_factory_edit_and_returns_card() {
+        let mut env = Env::new(&[]);
+        let (p, rx) = reviewing(&mut env);
+        let card = p.edit_clip(3, r#"{"trim":[1,2]}"#.into()).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&card).unwrap()["undo"], 1);
+        let calls = factory_calls(&env);
+        let edit = calls.last().unwrap();
+        assert!(edit.starts_with(&format!("edit {} 3 ", vod())), "{calls:?}");
+        assert!(edit.contains("trim"), "{edit}");
+        assert_eq!(p.clip_words(1).unwrap(), r#"{"cues":[]}"#);
+        assert_eq!(
+            factory_calls(&env).last().unwrap(),
+            &format!("subs {} 1 --json", vod())
+        );
+        // Outside any job step: no progress line, no phase.
+        assert!(rx.try_recv().is_err());
+        assert!(p.inner.lock().hand_edited.contains(&3));
+        assert_eq!(p.inner.lock().manual, 0);
+    }
+
+    #[test]
+    fn edit_clip_failure_returns_the_factory_message() {
+        let mut env = Env::new(&[("FAKE_FACTORY", "edit_fail")]);
+        let (p, _rx) = reviewing(&mut env);
+        let err = p.edit_clip(3, "{}".into()).unwrap_err();
+        assert!(err.contains("the trim leaves nothing"), "{err}");
+        assert!(p.inner.lock().hand_edited.is_empty());
+        assert_eq!(p.inner.lock().manual, 0);
+    }
+
+    #[test]
+    fn undo_clip_runs_history_undo() {
+        let mut env = Env::new(&[]);
+        let (p, _rx) = reviewing(&mut env);
+        assert_eq!(p.undo_clip(2).unwrap(), CARD);
+        assert_eq!(
+            factory_calls(&env).last().unwrap(),
+            &format!("history undo {} 2", vod())
+        );
+        assert!(p.inner.lock().hand_edited.contains(&2));
+    }
+
+    #[test]
+    fn edit_clip_refused_while_busy() {
+        let pid_dir = tempfile::tempdir().unwrap();
+        let pid_file = pid_dir.path().join("p.pid");
+        let env = Env::new(&[
+            ("FAKE_FACTORY", "sleep"),
+            ("FAKE_PID_FILE", &path_str(&pid_file)),
+        ]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        assert_eq!(p.edit_clip(1, "{}".into()).unwrap_err(), busy());
+        assert_eq!(p.undo_clip(1).unwrap_err(), busy());
+        assert_eq!(p.clip_words(1).unwrap_err(), busy());
+        assert_eq!(p.finish_review().unwrap_err(), busy());
+        p.cancel();
+        until_rest(&rx);
+    }
+
+    #[test]
+    fn send_refused_while_manual_render_runs() {
+        let mut env = Env::new(&[("FAKE_FACTORY", "edit_slow")]);
+        let (p, _rx) = reviewing(&mut env);
+        std::thread::scope(|s| {
+            let edit = s.spawn(|| p.edit_clip(1, "{}".into()));
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while p.inner.lock().manual == 0 {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the edit never started"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(p.send_message("x".into()).unwrap_err(), rendering());
+            assert!(edit.join().unwrap().is_ok());
+        });
+        assert_eq!(p.inner.lock().manual, 0);
+    }
+
+    #[test]
+    fn review_round_snapshots_and_prunes_and_lists_hand_edits() {
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let mut env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
+        let (p, rx) = reviewing(&mut env);
+        p.edit_clip(3, "{}".into()).unwrap();
+        p.send_message("Clip changes: [1] a.".into()).unwrap();
+        assert_eq!(last_phase(&until_rest(&rx)), Phase::Reviewing);
+        let calls = env.claude_calls();
+        assert_eq!(
+            calls[1],
+            "Clip changes: [1] a. Edited by hand since the last round: 3.|sess-1"
+        );
+        let log = env.log();
+        let round = log.find("Clip changes: [1] a.").unwrap();
+        let snapshot = log.find("snapshot").expect("snapshot ran");
+        let prune = log.find("prune").expect("prune ran");
+        assert!(snapshot < round && round < prune, "{log}");
+        let factory = factory_calls(&env);
+        assert!(
+            factory.contains(&format!("history snapshot {}", vod())),
+            "{factory:?}"
+        );
+        assert!(
+            factory.contains(&format!("history prune {}", vod())),
+            "{factory:?}"
+        );
+        p.send_message("Clip changes: [1] b.".into()).unwrap();
+        until_rest(&rx);
+        assert_eq!(env.claude_calls()[2], "Clip changes: [1] b.|sess-1");
+        let log = env.log();
+        assert!(log.rfind("snapshot").unwrap() > round, "{log}");
+    }
+
+    #[test]
+    fn start_job_finishes_leftover_history() {
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.start_job(vod(), None).unwrap();
+        until_rest(&rx);
+        let calls = factory_calls(&env);
+        let prepare = calls.iter().position(|c| c.starts_with("prepare")).unwrap();
+        let finish = calls
+            .iter()
+            .position(|c| *c == format!("history finish {}", vod()))
+            .unwrap_or_else(|| panic!("{calls:?}"));
+        assert!(prepare < finish, "{calls:?}");
+        // A job on another VOD finishes the first one's history before preparing.
+        let other = format!("{}2.mp4", vod());
+        p.start_job(other.clone(), None).unwrap();
+        until_rest(&rx);
+        let calls = factory_calls(&env);
+        let first = calls
+            .iter()
+            .rposition(|c| *c == format!("history finish {}", vod()))
+            .unwrap();
+        let prepare = calls
+            .iter()
+            .position(|c| *c == format!("prepare {other}"))
+            .unwrap();
+        assert!(finish < first && first < prepare, "{calls:?}");
+    }
+
+    #[test]
+    fn finish_review_runs_history_finish() {
+        let mut env = Env::new(&[]);
+        let (p, _rx) = reviewing(&mut env);
+        p.finish_review().unwrap();
+        assert_eq!(
+            factory_calls(&env).last().unwrap(),
+            &format!("history finish {}", vod())
+        );
+    }
+
+    #[test]
+    fn manual_commands_need_a_job() {
+        let env = Env::new(&[]);
+        let (p, _rx) = env.pipeline();
+        assert_eq!(p.finish_review().unwrap_err(), no_conversation());
     }
 }
