@@ -125,3 +125,8 @@ def test_subfix_needs_text():
     from factory.schemas import SubFix
     with pytest.raises(ValidationError):
         SubFix(at=1.0, text="")
+
+
+def test_old_subs_file_loads_without_streamer():
+    from factory.schemas import SubtitleEdits
+    assert SubtitleEdits.model_validate({"moment_id": 1, "fixes": []}).streamer == []

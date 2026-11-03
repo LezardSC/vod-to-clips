@@ -17,7 +17,7 @@ from . import output
 from .output import OutputError
 from .render import RenderError, render_clip
 from .schemas import Layout, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
-from .subtitles import apply_edits, clip_segments, clip_words
+from .subtitles import apply_edits, clip_segments, clip_words, subtitle_cues
 from .transcribe import merge_window, retranscribe_window
 from .transcript import load as load_transcript
 
@@ -57,6 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("subs", help="list the words a clip will show as subtitles (start:word)")
     s.add_argument("vod")
     s.add_argument("id", type=int)
+    s.add_argument("--json", action="store_true", help="the cues with their edit state, as JSON (read by the app)")
 
     s = sub.add_parser("words", help="the transcript's sentences over a period, word by word (start:word)")
     s.add_argument("vod")
@@ -351,6 +352,16 @@ def _cmd_subs(args, wd: WorkDir) -> int:
         print(tr(f"moment {args.id} inconnu", f"unknown moment {args.id}"), file=sys.stderr)
         return 2
     recipe = load_json(Recipe, wd.recipe(args.id))
+    if args.json:  # machine-read by the app: English keys, never translated
+        edits = load_json(SubtitleEdits, wd.subs(args.id)) if wd.subs(args.id).exists() else None
+        try:
+            cues = subtitle_cues(clip_words(wd, recipe.spans), edits, language=wd.language())
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
+        print(json.dumps({"cues": [{"ats": list(c.ats), "text": c.text, "whisper": c.whisper, "state": c.state,
+                                    "streamer": c.streamer} for c in cues]}, ensure_ascii=False))
+        return 0
     for ws in clip_segments(wd, recipe.spans):
         print(" ".join(f"{w.start:.2f}:{w.word.strip()}" for w in ws))
     return 0
