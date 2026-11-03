@@ -110,8 +110,12 @@ function go(next: Screen) {
           fail(e);
           throw e;
         }),
-      finish: () =>
-        showResult({ ok: true, message: t("clipsReady"), files: lastClips.map((c) => c.file) }),
+      // The screen ran `api.finishReview` first; manual edits may have renamed files since the last `clips` event.
+      finish: (clips) => {
+        lastClips = clips;
+        showResult({ ok: true, message: t("clipsReady"), files: clips.map((c) => c.file) });
+      },
+      fail,
       cancel: () => void api.cancelJob(),
     });
   }

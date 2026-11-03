@@ -55,6 +55,28 @@ h1 { margin: 0; font-size: 1.3rem; }
 
 /* Review screen: the moment cards are reused; the send button is blue once there is something to send. */
 #send-clips:not(:disabled) { background: #2563c9; border-color: #1c4c9c; }
+/* Review card: Undo beside the title; the tabs and their panes beside the video; a rendering card is greyed. */
+.moment .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.moment .card-head .moment-title { margin: 0.25rem 0; }
+.moment .editor { flex: 1 1 260px; display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+.moment .tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.moment .tabs .current { font-weight: bold; border-bottom: 2px solid #2563c9; }
+.moment .pane .row { display: flex; align-items: center; gap: 0.25rem; margin: 0.25rem 0; flex-wrap: wrap; }
+.moment .pane .label { min-width: 6rem; }
+.moment .pane.text input, .moment .pane.text textarea { flex: 1 1 12rem; font: inherit; }
+.moment .pane .length { margin: 0.25rem 0; font-variant-numeric: tabular-nums; }
+.moment .words { display: flex; flex-wrap: wrap; gap: 0.2rem; max-height: 12rem; overflow-y: auto; }
+.moment .word { padding: 0.1rem 0.3rem; border: 1px solid #ccc; background: #fff; }
+.moment .word.fixed { color: #1a7a3a; border-color: #2a7; }
+.moment .word.censored, .moment .word.auto { color: #b00020; border-color: #c33; }
+.moment .word.dropped { color: #999; text-decoration: line-through; }
+.moment .word.selected { outline: 2px solid #2563c9; }
+.moment .word-box { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; padding: 0.3rem;
+  background: #f0f4fb; border: 1px solid #c8d4ea; }
+.moment .rendering { margin: 0; font-style: italic; color: #2563c9; }
+.moment .card-error, .moment .pane .error { margin: 0; color: #b00020; }
+.moment.locked .editor .pane:not(.agent) { opacity: 0.6; }
+.moment .pane.agent textarea { width: 100%; box-sizing: border-box; }
 
 /* Preferences dialog: the form on the left, the 9:16 preview on the right. */
 dialog.prefs { max-width: 46rem; width: calc(100% - 2rem); border: 1px solid #ddd; }

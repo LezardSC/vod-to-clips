@@ -40,6 +40,7 @@ def test_clips_lists_rendered_with_titles(wd, tmp_path, capsys):
     assert [c["duration"] for c in out["clips"]] == [8.0, 5.0]
     assert out["clips"][0]["title"] == "Un" and out["clips"][0]["description"] == "Desc Un"
     assert out["clips"][0]["file"].endswith("01_un.mp4")
+    assert out["clips"][0]["hook"] == "h"  # the app's Text tab edits the rendered hook
 
 
 def test_clips_without_moments_is_empty(wd, tmp_path, capsys):
@@ -98,6 +99,7 @@ def test_clips_without_snapshot_and_invalid_recipe_gives_empty_card(wd, tmp_path
     out = json.loads(capsys.readouterr().out)
     assert out["moments"] == 0
     assert out["clips"][0]["title"] == "" and out["clips"][0]["duration"] == 0.0
+    assert out["clips"][0]["hook"] == ""
 
 
 def test_retitle_snapshot_keeps_the_rendered_video_fields(wd, tmp_path, capsys):

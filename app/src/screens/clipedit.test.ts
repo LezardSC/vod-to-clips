@@ -1,0 +1,141 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Clip, type ClipEdit, type Cue } from "../api";
+import { REFRESH, SHOWN, TRIM_DEBOUNCE_MS, subtitlesTab, textTab, trimTab } from "./clipedit";
+
+const mocked = vi.hoisted(() => ({ clipWords: vi.fn() }));
+vi.mock("../api", () => ({ api: mocked }));
+
+const clip = (over: Partial<Clip> = {}): Clip => ({
+  id: 1,
+  file: "C:/clips/01_a.mp4",
+  title: "title",
+  description: "description",
+  hook: "the hook",
+  duration: 42,
+  undo: 0,
+  ...over,
+});
+const cue = (at: number, text: string, state: Cue["state"] = "plain", streamer = false): Cue => ({
+  ats: [at],
+  text,
+  whisper: text,
+  state,
+  streamer,
+});
+const press = (pane: HTMLElement, selector: string) => pane.querySelector<HTMLButtonElement>(selector)!.click();
+
+describe("clip edit tabs", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    mocked.clipWords.mockReset();
+  });
+
+  it("trim_clicks_debounce_into_one_edit", async () => {
+    const apply = vi.fn(async (_edit: ClipEdit) => true);
+    const pane = trimTab(clip(), apply);
+    for (let i = 0; i < 5; i++) press(pane, 'button[data-edge="end"][data-step="0.1"]');
+    await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS - 1);
+    expect(apply).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(apply).toHaveBeenCalledTimes(1);
+    const edit = apply.mock.calls[0][0] as Extract<ClipEdit, { op: "trim" }>;
+    expect(edit.op).toBe("trim");
+    expect(edit.edge).toBe("end");
+    expect(edit.delta).toBeCloseTo(0.5);
+  });
+
+  it("trim_preview_shows_new_length", () => {
+    const pane = trimTab(clip(), vi.fn(async (_edit: ClipEdit) => true));
+    expect(pane.querySelector(".length")!.textContent).toBe("42.0 s");
+    press(pane, 'button[data-edge="end"][data-step="0.5"]');
+    expect(pane.querySelector(".length")!.textContent).toBe("42.0 s → 42.5 s");
+    // "+" on Start starts later: shorter.
+    press(pane, 'button[data-edge="start"][data-step="0.1"]');
+    expect(pane.querySelector(".length")!.textContent).toBe("42.0 s → 42.4 s");
+  });
+
+  it("word_box_actions_send_word_edits", async () => {
+    mocked.clipWords.mockResolvedValue({ cues: [cue(1.5, "hello"), cue(2.25, "word")] });
+    const apply = vi.fn(async (_edit: ClipEdit) => true);
+    const pane = subtitlesTab(clip(), apply);
+    pane.dispatchEvent(new Event(SHOWN));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocked.clipWords).toHaveBeenCalledWith(1);
+    const words = pane.querySelectorAll<HTMLButtonElement>(".word");
+    expect([...words].map((w) => w.textContent)).toEqual(["hello", "word"]);
+    words[1].click();
+    const box = pane.querySelector<HTMLElement>(".word-box")!;
+    expect(box.hidden).toBe(false);
+    const fix = box.querySelector<HTMLButtonElement>('[data-action="fix"]')!;
+    expect(fix.disabled).toBe(true); // nothing typed yet
+    const input = box.querySelector("input")!;
+    input.value = "world";
+    input.dispatchEvent(new Event("input"));
+    fix.click();
+    expect(apply).toHaveBeenLastCalledWith({ op: "word", at: 2.25, action: "fix", text: "world" });
+    press(box, '[data-action="censor"]');
+    expect(apply).toHaveBeenLastCalledWith({ op: "word", at: 2.25, action: "censor" });
+    press(box, '[data-action="add_after"]');
+    expect(apply).toHaveBeenLastCalledWith({ op: "word", at: 2.25, action: "add_after", text: "world" });
+    // Only a word the streamer edited offers a reset.
+    expect(box.querySelector('[data-action="reset"]')).toBeNull();
+  });
+
+  it("uncensor_hidden_for_auto", async () => {
+    mocked.clipWords.mockResolvedValue({
+      cues: [cue(1, "f***", "auto"), cue(2, "s***", "censored", true), cue(3, "gone", "dropped")],
+    });
+    const pane = subtitlesTab(clip(), vi.fn(async (_edit: ClipEdit) => true));
+    pane.dispatchEvent(new Event(SHOWN));
+    await vi.advanceTimersByTimeAsync(0);
+    const words = pane.querySelectorAll<HTMLButtonElement>(".word");
+    const box = pane.querySelector<HTMLElement>(".word-box")!;
+    const actions = () => [...box.querySelectorAll<HTMLButtonElement>("button")].map((b) => b.dataset.action);
+    words[0].click();
+    expect(actions()).not.toContain("uncensor");
+    expect(actions()).not.toContain("censor");
+    words[1].click();
+    expect(actions()).toContain("uncensor");
+    expect(actions()).toContain("reset");
+    words[2].click();
+    expect(actions()).toEqual(["reset"]); // Restore
+    expect(box.querySelector("button")!.textContent).toBe("Restore");
+  });
+
+  it("subtitles_reload_after_a_render", async () => {
+    mocked.clipWords.mockResolvedValue({ cues: [cue(1, "a")] });
+    const pane = subtitlesTab(clip(), vi.fn(async (_edit: ClipEdit) => true));
+    pane.dispatchEvent(new Event(SHOWN));
+    pane.dispatchEvent(new Event(SHOWN));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocked.clipWords).toHaveBeenCalledTimes(1);
+    pane.dispatchEvent(new CustomEvent(REFRESH, { detail: { clip: true } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocked.clipWords).toHaveBeenCalledTimes(2);
+  });
+
+  it("title_change_sends_text_edit", () => {
+    const apply = vi.fn(async (_edit: ClipEdit) => true);
+    const c = clip();
+    const pane = textTab(c, apply);
+    const hook = pane.querySelector<HTMLInputElement>('[name="hook"]')!;
+    expect(hook.value).toBe("the hook");
+    const title = pane.querySelector<HTMLInputElement>('[name="post_title"]')!;
+    const go = title.parentElement!.querySelector("button")!;
+    expect(go.disabled).toBe(true);
+    title.value = "  New title ";
+    title.dispatchEvent(new Event("input"));
+    expect(go.disabled).toBe(false);
+    go.click();
+    expect(apply).toHaveBeenCalledWith({ op: "text", field: "post_title", text: "New title" });
+    // The card updates its clip: an untouched field follows it, a field being typed in keeps its text.
+    hook.value = "typing";
+    Object.assign(c, { title: "New title", hook: "new hook", description: "new description" });
+    pane.dispatchEvent(new CustomEvent(REFRESH, { detail: { clip: true } }));
+    expect(hook.value).toBe("typing");
+    expect(pane.querySelector<HTMLTextAreaElement>('[name="post_description"]')!.value).toBe("new description");
+    expect(go.disabled).toBe(true);
+  });
+});

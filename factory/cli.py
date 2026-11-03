@@ -266,29 +266,29 @@ def _cmd_render(args, wd: WorkDir) -> int:
     return 2 if failed else 0
 
 
-def _clip_card(wd: WorkDir, i: int, snapshot: dict | None) -> tuple[str, str, float]:
-    """Title, description and duration of a published clip: from the snapshot of what was rendered when there is
-    one, else from the recipe on disk; a recipe that does not validate gives an empty card instead of an error."""
+def _clip_card(wd: WorkDir, i: int, snapshot: dict | None) -> tuple[str, str, str, float]:
+    """Title, description, hook and duration of a published clip: from the snapshot of what was rendered when there
+    is one, else from the recipe on disk; a recipe that does not validate gives an empty card instead of an error."""
     if snapshot is not None:
         try:
             r = Recipe.model_validate(snapshot)
-            return r.post_title, r.post_description, round(r.total(), 1)
+            return r.post_title, r.post_description, r.hook, round(r.total(), 1)
         except ValueError:
             pass
     if wd.recipe(i).exists():
         try:
             r = load_json(Recipe, wd.recipe(i))
-            return r.post_title, r.post_description, round(r.total(), 1)
+            return r.post_title, r.post_description, r.hook, round(r.total(), 1)
         except SchemaError:
             pass
-    return "", "", 0.0
+    return "", "", "", 0.0
 
 
 def _card(wd: WorkDir, i: int, clip) -> dict:
     """The clip card the app reads: one published clip, with how many changes of it can be undone."""
-    title, description, duration = _clip_card(wd, i, clip.recipe)
-    return {"id": i, "file": clip.mp4, "title": title, "description": description, "duration": duration,
-            "undo": history.steps(wd, i)}
+    title, description, hook, duration = _clip_card(wd, i, clip.recipe)
+    return {"id": i, "file": clip.mp4, "title": title, "description": description, "hook": hook,
+            "duration": duration, "undo": history.steps(wd, i)}
 
 
 def _print_card(wd: WorkDir, i: int) -> None:

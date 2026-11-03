@@ -48,7 +48,7 @@ def test_edit_trim_prints_card_with_undo_1(published, tmp_path, capsys, fake_ren
     capsys.readouterr()
     assert _run(published, tmp_path, "edit", "1", TRIM) == 0
     card = json.loads(capsys.readouterr().out)
-    assert set(card) == {"id", "file", "title", "description", "duration", "undo"}
+    assert set(card) == {"id", "file", "title", "description", "hook", "duration", "undo"}
     assert card["id"] == 1 and card["undo"] == 1 and card["duration"] == 8.5
     assert _recipe(published)["spans"][-1]["end"] == 9.5
 
