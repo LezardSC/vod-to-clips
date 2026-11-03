@@ -208,3 +208,19 @@ def test_title_returns_retitle(wd):
 def test_unchanged_text_returns_none(wd):
     write_recipe(wd)
     assert apply_edit(wd, 1, TextEdit(op="text", field="post_title", text="Le titre test")) == "none"
+
+
+def test_reset_fixed_merged_cue_restores_swallowed_words(wd):
+    merged(wd)
+    apply_edit(wd, 1, word(2.0, "fix", "j'avais"))
+    apply_edit(wd, 1, word(2.0, "reset"))
+    assert subs(wd)["fixes"] == [] and subs(wd)["drop"] == []
+    assert subs(wd)["streamer"] == [2.0, 2.2]
+
+
+def test_trim_unchanged_after_clamp_returns_none(wd):
+    write_recipe(wd, spans=[{"start": 0.0, "end": 9.0}])
+    files = [wd.recipe(1), wd.moments]
+    before = [f.read_bytes() for f in files]
+    assert apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=-5)) == "none"
+    assert [f.read_bytes() for f in files] == before

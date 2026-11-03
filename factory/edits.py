@@ -67,6 +67,8 @@ def _trim(wd: WorkDir, moment_id: int, edit: TrimEdit) -> Next:
         raise EditError(tr("le début ne peut pas passer si près de la fin de ce passage", "the start cannot go that close to the end of its part"))
     if edit.edge == "end" and value <= last.start + MIN_KEPT_SECONDS:
         raise EditError(tr("la fin ne peut pas passer si près du début de ce passage", "the end cannot go that close to the start of its part"))
+    if value == getattr(edge, attr):
+        return "none"
     setattr(edge, attr, value)
     new = (first.start, last.end)
     try:
@@ -140,6 +142,8 @@ def _word_edit(edits: SubtitleEdits, cue: Cue, edit: WordEdit, language: str, wo
     if action == "drop":
         cleared = _clear(edits, cue.ats)
         return cleared.model_copy(update={"drop": [*cleared.drop, *cue.ats]})
+    if any(_near(f.at, cue.ats[0]) for f in edits.fixes):  # reset a fix with the words it swallowed
+        return _clear(edits, _censoring_fix_span(cues, cue))
     return _clear(edits, cue.ats)  # reset
 
 
