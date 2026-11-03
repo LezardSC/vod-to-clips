@@ -224,3 +224,11 @@ def test_trim_unchanged_after_clamp_returns_none(wd):
     before = [f.read_bytes() for f in files]
     assert apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=-5)) == "none"
     assert [f.read_bytes() for f in files] == before
+
+
+def test_reset_fixed_cue_leaves_a_separately_dropped_neighbour(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, word(2.0, "fix", "pain"))
+    apply_edit(wd, 1, word(2.5, "drop"))
+    apply_edit(wd, 1, word(2.0, "reset"))
+    assert subs(wd)["fixes"] == [] and subs(wd)["drop"] == [2.5]

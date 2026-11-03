@@ -102,17 +102,13 @@ def _show(edits: SubtitleEdits, cue: Cue, text: str) -> SubtitleEdits:
                                     "drop": [*edits.drop, *cue.ats[1:]]})
 
 
-def _censoring_fix_span(cues: list[Cue], cue: Cue) -> tuple[float, ...]:
-    """The words a fix on `cue` covers: its own and the dropped cues right after it (they were merged into the fix)."""
-    ats = list(cue.ats)
-    for c in cues[cues.index(cue) + 1:]:
-        if c.state != "dropped":
-            break
-        ats += c.ats
-    return tuple(ats)
+def _fix_span(words, language: str, cue: Cue) -> tuple[float, ...]:
+    """The words a fix on `cue` covers: the cue as it is without any edit (elisions merge words, nothing else does)."""
+    base = next((c for c in subtitle_cues(words, None, language=language) if _near(c.ats[0], cue.ats[0])), None)
+    return base.ats if base else cue.ats
 
 
-def _word_edit(edits: SubtitleEdits, cue: Cue, edit: WordEdit, language: str, words, cues: list[Cue]) -> SubtitleEdits:
+def _word_edit(edits: SubtitleEdits, cue: Cue, edit: WordEdit, language: str, words) -> SubtitleEdits:
     action, text = edit.action, (edit.text or "").strip()
     if action in ("fix", "add_after", "add_before") and not text:
         raise EditError(tr("il faut un texte pour ce mot", "this word needs a text"))
@@ -137,13 +133,13 @@ def _word_edit(edits: SubtitleEdits, cue: Cue, edit: WordEdit, language: str, wo
         out = edits.model_copy(update={"censor": [a for a in edits.censor if not any(_near(a, x) for x in cue.ats)]})
         again = next(c for c in subtitle_cues(words, out, language=language) if c.ats == cue.ats)
         if again.state == "censored" or "*" in again.text:  # a censoring fix is left: remove it with the words it swallowed
-            return _clear(out, _censoring_fix_span(cues, cue))
+            return _clear(out, _fix_span(words, language, cue))
         return out
     if action == "drop":
         cleared = _clear(edits, cue.ats)
         return cleared.model_copy(update={"drop": [*cleared.drop, *cue.ats]})
     if any(_near(f.at, cue.ats[0]) for f in edits.fixes):  # reset a fix with the words it swallowed
-        return _clear(edits, _censoring_fix_span(cues, cue))
+        return _clear(edits, _fix_span(words, language, cue))
     return _clear(edits, cue.ats)  # reset
 
 
@@ -160,7 +156,7 @@ def _words(wd: WorkDir, moment_id: int, edit: WordEdit) -> Next:
     cue = next((c for c in cues if _near(c.ats[0], edit.at)), None)
     if cue is None:
         raise EditError(tr(f"aucun sous-titre ne commence à {edit.at:.2f} s", f"no subtitle starts at {edit.at:.2f} s"))
-    new = _word_edit(edits, cue, edit, language, words, cues)
+    new = _word_edit(edits, cue, edit, language, words)
     marked = list(edits.streamer)
     marked += [a for a in cue.ats if not any(_near(a, m) for m in marked)]
     new = new.model_copy(update={"streamer": sorted(marked)})
