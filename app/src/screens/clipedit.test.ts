@@ -56,6 +56,36 @@ describe("clip edit tabs", () => {
     expect(pane.querySelector(".length")!.textContent).toBe("42.0 s → 42.4 s");
   });
 
+  it("trim_burst_on_both_edges_sends_start_then_end_and_stops_on_failure", async () => {
+    const apply = vi.fn(async (_edit: ClipEdit) => true);
+    const pane = trimTab(clip(), apply);
+    press(pane, 'button[data-edge="start"][data-step="-0.5"]');
+    press(pane, 'button[data-edge="end"][data-step="0.1"]');
+    await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
+    expect(apply.mock.calls.map((c) => c[0])).toEqual([
+      { op: "trim", edge: "start", delta: -0.5 },
+      { op: "trim", edge: "end", delta: 0.1 },
+    ]);
+    const refused = vi.fn(async (_edit: ClipEdit) => false);
+    const other = trimTab(clip(), refused);
+    press(other, 'button[data-edge="start"][data-step="0.5"]');
+    press(other, 'button[data-edge="end"][data-step="0.5"]');
+    await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
+    expect(refused.mock.calls.map((c) => c[0])).toEqual([{ op: "trim", edge: "start", delta: 0.5 }]);
+  });
+
+  it("trim_clicks_that_cancel_out_leave_nothing_pending", async () => {
+    const apply = vi.fn(async (_edit: ClipEdit) => true);
+    const pane = trimTab(clip(), apply);
+    for (let i = 0; i < 5; i++) press(pane, 'button[data-edge="end"][data-step="0.1"]');
+    expect(pane.classList.contains("pending")).toBe(true);
+    press(pane, 'button[data-edge="end"][data-step="-0.5"]');
+    expect(pane.querySelector(".length")!.textContent).toBe("42.0 s");
+    expect(pane.classList.contains("pending")).toBe(false);
+    await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it("word_box_actions_send_word_edits", async () => {
     mocked.clipWords.mockResolvedValue({ cues: [cue(1.5, "hello"), cue(2.25, "word")] });
     const apply = vi.fn(async (_edit: ClipEdit) => true);
@@ -114,6 +144,39 @@ describe("clip edit tabs", () => {
     pane.dispatchEvent(new CustomEvent(REFRESH, { detail: { clip: true } }));
     await vi.advanceTimersByTimeAsync(0);
     expect(mocked.clipWords).toHaveBeenCalledTimes(2);
+  });
+
+  it("subtitles_wait_for_the_card_to_take_edits_and_keep_the_open_word", async () => {
+    mocked.clipWords.mockResolvedValue({ cues: [cue(1, "hello"), cue(2, "word")] });
+    const card = document.createElement("article");
+    const pane = subtitlesTab(clip(), vi.fn(async (_edit: ClipEdit) => true));
+    card.append(pane);
+    pane.dispatchEvent(new Event(SHOWN));
+    await vi.advanceTimersByTimeAsync(0);
+    pane.querySelectorAll<HTMLButtonElement>(".word")[1].click();
+    pane.querySelector<HTMLInputElement>(".word-box input")!.value = "world";
+    // The clip changed while an agent round still runs: nothing loads, the old words are not clickable.
+    card.classList.add("locked");
+    pane.dispatchEvent(new CustomEvent(REFRESH, { detail: { clip: true } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocked.clipWords).toHaveBeenCalledTimes(1);
+    card.classList.remove("locked");
+    pane.dispatchEvent(new CustomEvent(REFRESH, { detail: { clip: false } }));
+    // Unlocked, but the words are still those of the old clip until the new ones arrive.
+    expect([...pane.querySelectorAll<HTMLButtonElement>(".word")].every((w) => w.disabled)).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocked.clipWords).toHaveBeenCalledTimes(2);
+    expect([...pane.querySelectorAll<HTMLButtonElement>(".word")].some((w) => w.disabled)).toBe(false);
+    // The word is still there: its box stays open with what was typed.
+    expect(pane.querySelector<HTMLElement>(".word-box")!.hidden).toBe(false);
+    expect(pane.querySelector<HTMLInputElement>(".word-box input")!.value).toBe("world");
+    expect(pane.querySelector(".word.selected")!.textContent).toBe("word");
+    // The word is gone: the box closes with a note.
+    mocked.clipWords.mockResolvedValue({ cues: [cue(1, "hello")] });
+    pane.dispatchEvent(new CustomEvent(REFRESH, { detail: { clip: true } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pane.querySelector<HTMLElement>(".word-box")!.hidden).toBe(true);
+    expect(pane.querySelector<HTMLElement>(".note")!.hidden).toBe(false);
   });
 
   it("title_change_sends_text_edit", () => {

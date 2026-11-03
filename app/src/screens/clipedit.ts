@@ -23,7 +23,12 @@ export const PENDING = "trim-pending";
 
 export const seconds = (s: number) => `${s.toFixed(1)} s`;
 
-const locked = (node: Element) => node.closest(".locked") !== null;
+/**
+ * Whether the card of `node` takes no edit: it renders, an agent round runs (class `locked`), or a burst of Trim
+ * clicks waits for its render (class `trimming`: only the Trim tab stays usable, so the burst is never dropped).
+ */
+const locked = (node: Element) =>
+  node.closest(".locked") !== null || (!node.classList.contains("trim") && node.closest(".trimming") !== null);
 
 function button(label: string, onClick: () => void): HTMLButtonElement {
   const b = el("button", undefined, label);
@@ -56,8 +61,7 @@ export function trimTab(clip: Clip, apply: Apply): HTMLElement {
     pending.start = pending.end = 0;
     preview();
     for (const edge of ["start", "end"] as const) {
-      const delta = Math.round(deltas[edge] * 100) / 100;
-      if (delta && !(await apply({ op: "trim", edge, delta }))) break;
+      if (deltas[edge] && !(await apply({ op: "trim", edge, delta: deltas[edge] }))) break;
     }
   };
   for (const edge of ["start", "end"] as const) {
@@ -65,9 +69,10 @@ export function trimTab(clip: Clip, apply: Apply): HTMLElement {
     row.append(el("span", "label", t(edge === "start" ? "trimStart" : "trimEnd")));
     for (const step of TRIM_STEPS) {
       const b = button(`${step > 0 ? "+" : "−"}${Math.abs(step)}`, () => {
-        pending[edge] += step;
+        // Rounded: +0.1 five times then -0.5 is no change, not 1e-16 of one.
+        pending[edge] = Math.round((pending[edge] + step) * 100) / 100;
         clearTimeout(timer);
-        timer = setTimeout(() => void flush(), TRIM_DEBOUNCE_MS);
+        timer = pending.start || pending.end ? setTimeout(() => void flush(), TRIM_DEBOUNCE_MS) : undefined;
         preview();
       });
       b.dataset.edge = edge;
@@ -110,27 +115,50 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
   const failed = el("p", "error");
   failed.hidden = true;
   pane.append(words, box, failed);
-  /** The words are loaded when the tab is first shown, and again when shown after each render. */
+  const note = el("p", "note");
+  note.hidden = true;
+  pane.append(note);
+  /**
+   * The words shown are out of date (never loaded, or the clip changed since): they are loaded again once the tab is
+   * shown and the card takes edits (an agent round still runs while its new clips arrive), and are not clickable
+   * until then, so a word edit never targets a word the clip no longer shows.
+   */
   let stale = true;
+  let loading = false;
   let loads = 0;
+  /** The word whose box is open (its first transcript start), kept across reloads while the word is still shown. */
+  let selected: number | null = null;
 
   const sync = () => {
     for (const control of pane.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input"))
       control.disabled = locked(pane);
+    for (const word of words.querySelectorAll<HTMLButtonElement>(".word")) word.disabled ||= stale || loading;
     const input = box.querySelector("input");
     for (const b of box.querySelectorAll<HTMLButtonElement>("button[data-text]"))
       b.disabled ||= !input?.value.trim();
   };
-  const open = (cue: Cue, word: HTMLButtonElement) => {
+  const close = () => {
+    selected = null;
+    box.hidden = true;
+    box.replaceChildren();
+    for (const w of words.querySelectorAll(".selected")) w.classList.remove("selected");
+  };
+  const open = (cue: Cue, word: HTMLButtonElement, typed = "") => {
     for (const w of words.querySelectorAll(".selected")) w.classList.remove("selected");
     word.classList.add("selected");
+    selected = cue.ats[0];
+    note.hidden = true;
     const input = el("input");
     input.placeholder = cue.text.trim();
+    input.value = typed;
     input.addEventListener("input", sync);
     const actions = wordActions(cue).map(({ action, label, text }) => {
       const b = button(t(label), () => {
         const typed = input.value.trim();
-        void apply({ op: "word", at: cue.ats[0], action, ...(text ? { text: typed } : {}) });
+        // Applied: the box has done its job (the render reloads the words).
+        void apply({ op: "word", at: cue.ats[0], action, ...(text ? { text: typed } : {}) }).then((ok) => {
+          if (ok && selected === cue.ats[0]) close();
+        });
       });
       b.dataset.action = action;
       if (text) b.dataset.text = "";
@@ -143,13 +171,17 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
   };
   const load = () => {
     stale = false;
+    loading = true;
     const load = ++loads;
+    sync();
     api.clipWords(clip.id).then(
       ({ cues }) => {
         if (load !== loads) return;
+        loading = false;
         failed.hidden = true;
-        box.hidden = true;
-        box.replaceChildren();
+        const typed = box.querySelector("input")?.value ?? "";
+        const keep = selected;
+        close();
         words.replaceChildren(
           ...cues.map((cue) => {
             const word = button(cue.text.trim() || cue.whisper.trim(), () => open(cue, word));
@@ -158,25 +190,39 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
             return word;
           }),
         );
+        // The open box stays on its word, with what was typed; a word the clip no longer shows closes it.
+        if (keep !== null) {
+          const index = cues.findIndex((c) => Math.abs(c.ats[0] - keep) < 0.001);
+          if (index >= 0) open(cues[index], words.children[index] as HTMLButtonElement, typed);
+          else {
+            note.textContent = t("wordGone");
+            note.hidden = false;
+          }
+        }
         sync();
       },
       (e: unknown) => {
         if (load !== loads) return;
+        loading = false;
         stale = true;
         failed.textContent = e instanceof Error ? e.message : String(e);
         failed.hidden = false;
+        sync();
       },
     );
   };
-  pane.addEventListener(SHOWN, () => {
-    if (stale) load();
-  });
+  const loadIfDue = () => {
+    if (stale && !loading && !pane.hidden && !locked(pane)) load();
+  };
+  pane.addEventListener(SHOWN, loadIfDue);
   pane.addEventListener(REFRESH, (e) => {
     if ((e as CustomEvent<{ clip: boolean }>).detail?.clip) {
       stale = true;
-      if (!pane.hidden) load();
+      loads++; // an answer for the clip as it was is no longer wanted
+      loading = false;
     }
     sync();
+    loadIfDue();
   });
   return pane;
 }

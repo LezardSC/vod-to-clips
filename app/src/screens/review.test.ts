@@ -238,6 +238,76 @@ describe("review screen", () => {
       expect(card(root, 1).querySelector(".trim .length")!.textContent).toBe("42.5 s");
     });
 
+    it("undo_waits_for_a_trim_burst", async () => {
+      vi.useFakeTimers();
+      const { root } = mount([{ ...clip(1), undo: 1 }]);
+      const undo = card(root, 1).querySelector<HTMLButtonElement>(".undo")!;
+      mocked.editClip.mockResolvedValueOnce({ ...clip(1), duration: 42.5, undo: 2 });
+      card(root, 1).querySelector<HTMLButtonElement>('.trim button[data-edge="end"][data-step="0.5"]')!.click();
+      // The burst is never dropped: Undo and the other tabs wait for it, the Trim tab stays usable.
+      expect(undo.disabled).toBe(true);
+      tab(root, 1, "text").click();
+      expect(card(root, 1).querySelector<HTMLInputElement>('[name="post_title"]')!.disabled).toBe(true);
+      expect(card(root, 1).querySelector<HTMLButtonElement>(".trim button")!.disabled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(mocked.editClip).toHaveBeenCalledWith(1, { op: "trim", edge: "end", delta: 0.5 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(undo.disabled).toBe(false);
+      expect(card(root, 1).querySelector<HTMLInputElement>('[name="post_title"]')!.disabled).toBe(false);
+    });
+
+    it("send_locks_the_cards_until_it_fails_or_the_round_ends", async () => {
+      let refuse!: (e: unknown) => void;
+      const send = vi.fn(() => new Promise<void>((_resolve, reject) => (refuse = reject)));
+      const { root, view, sendButton } = mount([{ ...clip(1), undo: 1 }], send);
+      const undo = card(root, 1).querySelector<HTMLButtonElement>(".undo")!;
+      write(agentBox(root, 1), "cut the end");
+      sendButton.click();
+      expect(undo.disabled).toBe(true);
+      expect(card(root, 1).querySelector<HTMLButtonElement>(".trim button")!.disabled).toBe(true);
+      refuse("busy");
+      await settle();
+      expect(undo.disabled).toBe(false);
+      expect(agentBox(root, 1).value).toBe("cut the end");
+      // Sent: locked through the round, unlocked when it ends.
+      mocked.undoClip.mockClear();
+      send.mockImplementationOnce(() => Promise.resolve());
+      sendButton.click();
+      view.setBusy(true);
+      view.setBusy(false);
+      expect(undo.disabled).toBe(false);
+      undo.click();
+      expect(mocked.undoClip).toHaveBeenCalledTimes(1);
+    });
+
+    it("agent_round_reloads_only_changed_clips_once_unlocked", async () => {
+      mocked.clipWords.mockResolvedValue({
+        cues: [{ ats: [1], text: "hello", whisper: "hello", state: "plain", streamer: false }],
+      });
+      const { root, view, sendButton } = mount([clip(1), clip(2)]);
+      for (const id of [1, 2]) {
+        tab(root, id, "subtitles").click();
+        await settle();
+        card(root, id).querySelector<HTMLButtonElement>(".word")!.click();
+        card(root, id).querySelector<HTMLInputElement>(".word-box input")!.value = `typed ${id}`;
+      }
+      expect(mocked.clipWords).toHaveBeenCalledTimes(2);
+      write(agentBox(root, 1), "cut the end");
+      sendButton.click();
+      view.setBusy(true);
+      // The new clips arrive while the round still runs: nothing loads yet.
+      view.setClips([{ ...clip(1), duration: 30, undo: 1 }, clip(2)]);
+      await settle();
+      expect(mocked.clipWords).toHaveBeenCalledTimes(2);
+      view.setBusy(false);
+      await settle();
+      expect(mocked.clipWords).toHaveBeenCalledTimes(3);
+      expect(mocked.clipWords).toHaveBeenLastCalledWith(1);
+      // Clip 2 was untouched: its box and text stay; clip 1's word is still there, so its box stays too.
+      for (const id of [1, 2])
+        expect(card(root, id).querySelector<HTMLInputElement>(".word-box input")!.value).toBe(`typed ${id}`);
+    });
+
     it("edit_error_shown_on_card_and_unlocked", async () => {
       const { root } = mount([clip(1), clip(2)]);
       const edit = rendering();
