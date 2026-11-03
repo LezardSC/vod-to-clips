@@ -281,3 +281,82 @@ def test_finish_without_history_is_noop(wd, tmp_path):
     _pub(wd, tmp_path, b"v1")
     assert history.finish(wd) == []
     assert _previous(wd) == [] and not wd.history_dir.exists()
+
+
+def _fail_final_move(monkeypatch):
+    """The publish's last step (the new clip renamed onto its name) fails, e.g. blocked by an antivirus."""
+    def blocked(src, dst):
+        raise OutputError("blocked")
+    monkeypatch.setattr(output, "_move", blocked)
+
+
+def test_rollback_after_failed_publish_puts_the_clip_back(wd, tmp_path, monkeypatch):
+    v1 = _pub(wd, tmp_path, b"v1")
+    record = load_rendered(wd).clips[1]
+    history.snapshot(wd, 1, "manual")
+    _edit_end(wd)
+    _fail_final_move(monkeypatch)
+    with pytest.raises(OutputError):
+        _pub(wd, tmp_path, b"v2")
+    assert not v1.exists()  # set aside in the entry by the failed publish
+    history.rollback(wd, 1)
+    assert v1.read_bytes() == b"v1"
+    assert load_rendered(wd).clips[1] == record
+    assert history.steps(wd, 1) == 0 and _previous(wd) == []
+
+
+def test_undo_failed_render_puts_the_clip_and_its_record_back(wd, tmp_path, monkeypatch):
+    _pub(wd, tmp_path, b"v1")
+    history.snapshot(wd, 1, "manual")
+    _edit_end(wd)
+    _pub(wd, tmp_path, b"v2")
+    (wd.history_dir / "1" / "1" / "video.mp4").unlink()
+    history.close(wd, 1)
+    record, recipe1 = load_rendered(wd).clips[1], wd.recipe(1).read_text(encoding="utf-8")
+
+    def failing_render(w, i):
+        _fail_final_move(monkeypatch)
+        return _pub(w, tmp_path, b"v1 again", i)
+    monkeypatch.setattr(render, "render_clip", failing_render)
+    with pytest.raises(OutputError):
+        history.undo(wd, 1)
+    assert load_rendered(wd).clips[1] == record and Path(record.mp4).read_bytes() == b"v2"
+    assert wd.recipe(1).read_text(encoding="utf-8") == recipe1
+    assert history.steps(wd, 1) == 1 and history.replaced_slot(wd, 1) is None
+    assert not (wd.history_dir / "1" / "1" / "video.mp4").exists()
+
+
+def test_finish_puts_back_a_clip_left_by_a_failed_undo(wd, tmp_path, monkeypatch, no_render):
+    _pub(wd, tmp_path, b"v1")
+    history.snapshot(wd, 1, "manual")
+    _edit_end(wd)
+    v2 = _pub(wd, tmp_path, b"v2")
+    history.close(wd, 1)
+    real = output._move_across
+
+    def held(src, dst):
+        if src.name in ("video.mp4", "undone.mp4"):
+            raise OutputError("in use")
+        real(src, dst)
+    monkeypatch.setattr(output, "_move_across", held)
+    with pytest.raises(OutputError):
+        history.undo(wd, 1)
+    assert not v2.exists()  # only in the entry now
+    monkeypatch.setattr(output, "_move_across", real)
+    history.finish(wd)
+    assert v2.read_bytes() == b"v2" and _current(wd) == v2
+    assert [p.read_bytes() for p in _previous(wd)] == [b"v1"]
+    assert not wd.history_dir.exists()
+
+
+def test_finish_refuses_when_a_left_clip_cannot_go_back(wd, tmp_path, monkeypatch, no_render):
+    _pub(wd, tmp_path, b"v1")
+    history.snapshot(wd, 1, "manual")
+    _edit_end(wd)
+    v2 = _pub(wd, tmp_path, b"v2")
+    history.close(wd, 1)
+    (wd.history_dir / "1" / "1" / "undone.mp4").write_bytes(b"v2 copy")  # its path is taken: cannot go back
+    with pytest.raises(OutputError):
+        history.finish(wd)
+    assert (wd.history_dir / "1" / "1" / "undone.mp4").read_bytes() == b"v2 copy"
+    assert v2.read_bytes() == b"v2"
