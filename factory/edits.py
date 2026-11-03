@@ -1,0 +1,198 @@
+"""Apply one manual edit of the streamer (trim, subtitle word, hook/title/description) to a clip's files.
+
+Nothing is rendered here. Every check runs before the first write, so a refused edit leaves every file as it was.
+"""
+
+from typing import Literal
+
+from pydantic import ValidationError
+
+from .checks import vod_duration
+from .lang import tr
+from .paths import WorkDir, write_atomic
+from .revision import prune_subs
+from .schemas import (ClipEdit, Moment, MomentList, Recipe, SchemaError, SpeakerSpan, SubFix, SubtitleEdits, TextEdit,
+                      TrimEdit, WordEdit, load_json)
+from .subtitles import MATCH_TOL, Cue, censor_word, clip_words, subtitle_cues
+
+MIN_KEPT_SECONDS = 0.5  # a trim never leaves less than this of the edge's span
+
+Next = Literal["render", "retitle", "none"]
+
+
+class EditError(Exception):
+    """The edit is refused; the message is for the streamer."""
+
+
+def _pydantic_message(e: ValidationError) -> str:
+    return "; ".join(err["msg"].removeprefix("Value error, ") for err in e.errors())
+
+
+def _near(a: float, b: float) -> bool:
+    return abs(a - b) <= MATCH_TOL
+
+
+def _dump(model) -> str:
+    return model.model_dump_json(indent=2)
+
+
+# --- trim -----------------------------------------------------------------------------------------------------
+
+def _trim_speakers(speakers: list[SpeakerSpan], old: tuple[float, float], new: tuple[float, float]) -> list[SpeakerSpan]:
+    out: list[SpeakerSpan] = []
+    for s in speakers:
+        start = new[0] if _near(s.start, old[0]) else s.start  # a span that touched a bound follows it
+        end = new[1] if _near(s.end, old[1]) else s.end
+        start, end = max(start, new[0]), min(end, new[1])
+        if end > start:
+            out.append(SpeakerSpan(start=start, end=end, speaker=s.speaker))
+    return out
+
+
+def _trim(wd: WorkDir, moment_id: int, edit: TrimEdit) -> Next:
+    recipe = load_json(Recipe, wd.recipe(moment_id))
+    ml = load_json(MomentList, wd.moments)
+    moment = next((m for m in ml.moments if m.id == moment_id), None)
+    if moment is None:
+        raise EditError(tr(f"moment {moment_id} inconnu", f"unknown moment {moment_id}"))
+    if wd.subs(moment_id).exists():
+        load_json(SubtitleEdits, wd.subs(moment_id))  # an unreadable file must fail before anything is written
+    spans = [s.model_copy() for s in recipe.spans]
+    first, last = spans[0], spans[-1]
+    old = (first.start, last.end)
+    edge = first if edit.edge == "start" else last
+    attr = edit.edge
+    value = min(max(getattr(edge, attr) + edit.delta, 0.0), vod_duration(wd))
+    if edit.edge == "start" and value >= first.end - MIN_KEPT_SECONDS:
+        raise EditError(tr("le début ne peut pas passer si près de la fin de ce passage", "the start cannot go that close to the end of its part"))
+    if edit.edge == "end" and value <= last.start + MIN_KEPT_SECONDS:
+        raise EditError(tr("la fin ne peut pas passer si près du début de ce passage", "the end cannot go that close to the start of its part"))
+    setattr(edge, attr, value)
+    new = (first.start, last.end)
+    try:
+        new_recipe = Recipe.model_validate({**recipe.model_dump(), "spans": [s.model_dump() for s in spans]})
+        new_moment = Moment.model_validate({**moment.model_dump(), "start": new[0], "end": new[1],
+                                            "speakers": [s.model_dump() for s in _trim_speakers(moment.speakers, (moment.start, moment.end), new)]})
+    except ValidationError as e:
+        raise EditError(tr(f"découpe refusée : {_pydantic_message(e)}", f"trim refused: {_pydantic_message(e)}")) from e
+    write_atomic(wd.recipe(moment_id), _dump(new_recipe))
+    write_atomic(wd.moments, _dump(MomentList(vod=ml.vod, moments=[new_moment if m.id == moment_id else m for m in ml.moments])))
+    prune_subs(wd, moment_id)
+    return "render"
+
+
+# --- subtitle words -------------------------------------------------------------------------------------------
+
+def _clear(edits: SubtitleEdits, ats: tuple[float, ...]) -> SubtitleEdits:
+    """`edits` without any fix, censor or drop entry on the words `ats`."""
+    def hit(x: float) -> bool:
+        return any(_near(x, a) for a in ats)
+
+    return edits.model_copy(update={"fixes": [f for f in edits.fixes if not hit(f.at)],
+                                    "censor": [a for a in edits.censor if not hit(a)],
+                                    "drop": [a for a in edits.drop if not hit(a)]})
+
+
+def _show(edits: SubtitleEdits, cue: Cue, text: str) -> SubtitleEdits:
+    """The cue shows `text`: one fix on its first word, the other words dropped."""
+    edits = _clear(edits, cue.ats)
+    return edits.model_copy(update={"fixes": [*edits.fixes, SubFix(at=cue.ats[0], text=text)],
+                                    "drop": [*edits.drop, *cue.ats[1:]]})
+
+
+def _censoring_fix_span(cues: list[Cue], cue: Cue) -> tuple[float, ...]:
+    """The words a fix on `cue` covers: its own and the dropped cues right after it (they were merged into the fix)."""
+    ats = list(cue.ats)
+    for c in cues[cues.index(cue) + 1:]:
+        if c.state != "dropped":
+            break
+        ats += c.ats
+    return tuple(ats)
+
+
+def _word_edit(edits: SubtitleEdits, cue: Cue, edit: WordEdit, language: str, words, cues: list[Cue]) -> SubtitleEdits:
+    action, text = edit.action, (edit.text or "").strip()
+    if action in ("fix", "add_after", "add_before") and not text:
+        raise EditError(tr("il faut un texte pour ce mot", "this word needs a text"))
+    if cue.state == "dropped" and action in ("fix", "censor", "uncensor", "add_after", "add_before"):
+        raise EditError(tr("ce mot est supprimé : le rétablir d'abord", "this word is removed: restore it first"))
+    if action == "fix":
+        return _show(edits, cue, text)
+    if action == "add_after":
+        return _show(edits, cue, f"{cue.text} {text}")
+    if action == "add_before":
+        return _show(edits, cue, f"{text} {cue.text}")
+    if action == "censor":
+        if len(cue.ats) > 1:
+            return _show(edits, cue, censor_word(cue.text))
+        return edits.model_copy(update={"censor": [*edits.censor, cue.ats[0]]})
+    if action == "uncensor":
+        if cue.state == "auto":
+            raise EditError(tr("ce mot est censuré par la liste automatique : il ne peut pas être rétabli",
+                               "this word is censored by the automatic list: it cannot be restored"))
+        if cue.state != "censored" and not (cue.state == "fixed" and "*" in cue.text):  # the latter: a censoring fix
+            raise EditError(tr("ce mot n'est pas censuré", "this word is not censored"))
+        out = edits.model_copy(update={"censor": [a for a in edits.censor if not any(_near(a, x) for x in cue.ats)]})
+        again = next(c for c in subtitle_cues(words, out, language=language) if c.ats == cue.ats)
+        if again.state == "censored" or "*" in again.text:  # a censoring fix is left: remove it with the words it swallowed
+            return _clear(out, _censoring_fix_span(cues, cue))
+        return out
+    if action == "drop":
+        cleared = _clear(edits, cue.ats)
+        return cleared.model_copy(update={"drop": [*cleared.drop, *cue.ats]})
+    return _clear(edits, cue.ats)  # reset
+
+
+def _words(wd: WorkDir, moment_id: int, edit: WordEdit) -> Next:
+    recipe = load_json(Recipe, wd.recipe(moment_id))
+    path = wd.subs(moment_id)
+    edits = load_json(SubtitleEdits, path) if path.exists() else SubtitleEdits(moment_id=moment_id)
+    language = wd.language()
+    words = clip_words(wd, recipe.spans)
+    try:
+        cues = subtitle_cues(words, edits, language=language)
+    except ValueError as e:
+        raise EditError(str(e)) from e
+    cue = next((c for c in cues if _near(c.ats[0], edit.at)), None)
+    if cue is None:
+        raise EditError(tr(f"aucun sous-titre ne commence à {edit.at:.2f} s", f"no subtitle starts at {edit.at:.2f} s"))
+    new = _word_edit(edits, cue, edit, language, words, cues)
+    marked = list(edits.streamer)
+    marked += [a for a in cue.ats if not any(_near(a, m) for m in marked)]
+    new = new.model_copy(update={"streamer": sorted(marked)})
+    try:
+        new = SubtitleEdits.model_validate(new.model_dump())
+        subtitle_cues(words, new, language=language)  # every entry must still point at a word of the clip
+    except (ValidationError, ValueError) as e:
+        raise EditError(str(e)) from e
+    write_atomic(path, _dump(new))
+    return "render"
+
+
+# --- hook, title, description ---------------------------------------------------------------------------------
+
+def _text(wd: WorkDir, moment_id: int, edit: TextEdit) -> Next:
+    recipe = load_json(Recipe, wd.recipe(moment_id))
+    if getattr(recipe, edit.field) == edit.text:
+        return "none"
+    update: dict = {edit.field: edit.text}
+    if edit.field == "hook" and edit.text.strip() and not wd.prefs().editing.hook and "hook" not in recipe.waived:
+        update["waived"] = [*recipe.waived, "hook"]  # the streamer asked for a hook the preferences turn off
+    try:
+        new = Recipe.model_validate({**recipe.model_dump(), **update})
+    except ValidationError as e:
+        raise EditError(_pydantic_message(e)) from e
+    write_atomic(wd.recipe(moment_id), _dump(new))
+    return "render" if edit.field == "hook" else "retitle"
+
+
+def apply_edit(wd: WorkDir, moment_id: int, edit: ClipEdit) -> Next:
+    """Apply `edit` to clip `moment_id`'s files; returns what the clip needs next (render, retitle, none)."""
+    try:
+        if isinstance(edit, TrimEdit):
+            return _trim(wd, moment_id, edit)
+        if isinstance(edit, WordEdit):
+            return _words(wd, moment_id, edit)
+        return _text(wd, moment_id, edit)
+    except SchemaError as e:
+        raise EditError(str(e)) from e
