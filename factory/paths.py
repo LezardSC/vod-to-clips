@@ -170,6 +170,11 @@ class WorkDir:
     def output_dir(self) -> Path:
         return config.CLIPS_ROOT / vod_date(self.vod)
 
+    @property
+    def history_dir(self) -> Path:
+        """Undo entries of a review session (factory.history); it exists only while a session is open."""
+        return self.dir / "history"
+
     def _load_state(self) -> dict:
         if not self.state.exists():
             return {}
