@@ -922,6 +922,12 @@ impl Inner {
             // After a render, or a review round that changed no video (a title), the clips
             // are shown for review.
             if rendered || self.job().clips_shown {
+                let job = self.job();
+                if job.clips_shown {
+                    // A review round ends here: prune first, or the cards would count undo steps
+                    // for entries prune is about to drop (`send` prunes again on the other paths).
+                    self.history_quietly("prune", &job.vod);
+                }
                 match self.show_clips()? {
                     Shown::Outcome(outcome) => return Ok(outcome),
                     _ if self.cancelled() => return Ok(Outcome::rest(Phase::Idle)),
@@ -2394,6 +2400,27 @@ mod tests {
         assert_eq!(env.claude_calls()[2], "Clip changes: [1] b.|sess-1");
         let log = env.log();
         assert!(log.rfind("snapshot").unwrap() > round, "{log}");
+    }
+
+    #[test]
+    fn review_round_prunes_before_showing_the_clips() {
+        // The cards' undo counts come from `factory clips`: they must not count the entries prune drops.
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let mut env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
+        let (p, rx) = reviewing(&mut env);
+        let shown_before = factory_calls(&env).len();
+        p.send_message("Clip changes: [1] a.".into()).unwrap();
+        assert_eq!(last_phase(&until_rest(&rx)), Phase::Reviewing);
+        let calls = factory_calls(&env)[shown_before..].to_vec();
+        let prune = calls
+            .iter()
+            .position(|c| *c == format!("history prune {}", vod()))
+            .unwrap_or_else(|| panic!("{calls:?}"));
+        let clips = calls
+            .iter()
+            .rposition(|c| *c == format!("clips {}", vod()))
+            .unwrap_or_else(|| panic!("{calls:?}"));
+        assert!(prune < clips, "{calls:?}");
     }
 
     #[test]
