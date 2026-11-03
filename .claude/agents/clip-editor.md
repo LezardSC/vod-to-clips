@@ -71,6 +71,7 @@ Finish with one English line per clip: duration, number of cuts and zooms, popup
 When the input says `revision`, the clips are already rendered and the streamer asks for a correction. The input gives the ids, the streamer's request verbatim and the `cliptime` lines that convert each time of the request (a time in the rendered clip) to a VOD second, e.g. `0:12 -> 3761.40 s (part 2 of 3)`. Use those VOD seconds; never re-read a clip time as a VOD time.
 
 - Start from the existing `<WD>/recipes/<id>.json`, not from the moment: it is the clip the streamer watched.
+- The recipe may have been edited by hand since you last saw it (start, end, hook, title): keep those values unless the request is about them.
 - Change only the fields the request names. Keep `waived` as it is; add a rule to it only when this request asks for something the preferences turn off (see Waivers). Never re-pick spans, zooms, the hook, popups or the title the request does not mention; leave every other value exactly as it is.
 - A relative time move ("start 3 s earlier", "end 2 s later") moves that boundary by exactly that many VOD seconds: no "context" padding and no rounding to a sentence. An absolute time ("start at 0:12") uses the converted VOD second as given.
 - The recipe rules above still apply to what you change (≤ 90 s, cuts between words, zooms inside a kept span); if the request breaks one, say so in your report instead of changing something else to make it fit.

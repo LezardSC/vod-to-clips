@@ -84,3 +84,9 @@ def test_extract_records_the_preferences_and_is_not_run_in_review_rounds():
     review = _section("8. Review finished clips")
     assert "factory extract" not in review
     assert "never run `extract`" in SKILL
+
+
+def test_skill_review_reads_files_after_manual_edits():
+    step8 = SKILL.split("## 8. Review finished clips")[1]
+    assert "Edited by hand since the last round" in step8
+    assert "factory edit" in step8 and "`streamer`" in step8

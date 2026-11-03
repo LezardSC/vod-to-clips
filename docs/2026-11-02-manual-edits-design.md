@@ -1,7 +1,7 @@
 # Manual edits (0.5.0) — Design
 
 Date: 2026-11-02
-Status: draft, awaiting the streamer's approval
+Status: approved; implemented on branch feat/manual-edits
 Parent spec: `docs/2026-10-21-clip-factory-design.md` (update its step 9 "Clip review" and skill step 8 when this ships).
 Related: `docs/2026-11-02-preferences-design.md` (0.4.0, which named this project "personal adjustments").
 
