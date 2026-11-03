@@ -1,5 +1,5 @@
 // Demo mode only: stands in for the Rust side, replaying a snapshot of one run (dev/demo/) under a scenario.
-import type { Clip, ClaudeStatus, Done, Failure, Phase, realApi, realOn } from "../api";
+import type { Clip, ClaudeStatus, ClipEdit, Cue, Done, Failure, Phase, realApi, realOn } from "../api";
 import { t } from "../i18n";
 import type { Moment } from "../screens/validate";
 
@@ -26,6 +26,19 @@ export const SCENARIOS: Record<Scenario, string> = {
   "failed-claude": "Failed: Claude",
   "failed-factory": "Failed: factory",
 };
+
+const MAX_CLIP_SECONDS = 180;
+/** Fixed subtitle words of the demo clip card: invented, one auto-corrected, one fixed by hand. */
+const DEMO_WORDS = ["No", "way", "this", "actually", "worked", "on", "the", "first", "try", "that", "was", "unreal"];
+const DEMO_CUES: Cue[] = DEMO_WORDS.map((text, i) => ({
+  ats: [i * 0.4],
+  text,
+  whisper: text,
+  state: "plain",
+  streamer: true,
+}));
+DEMO_CUES[4] = { ...DEMO_CUES[4], text: "worked", whisper: "worked", state: "auto" };
+DEMO_CUES[9] = { ...DEMO_CUES[9], text: "that", whisper: "vat", state: "fixed" };
 
 /** demo.json: file paths are relative to the snapshot folder. */
 export type DemoData = { offset: number | null; moments: Moment[]; clips: string[] };
@@ -82,6 +95,9 @@ export function createDemo(opts: {
   let data: DemoData | null = null;
   /** Bumped by cancelJob: a sequence started before it stops emitting. */
   let generation = 0;
+  /** The clips of the last review round, edited in place so repeated edits and undos stay consistent. */
+  const clipState = new Map<number, Clip>();
+  const history = new Map<number, Clip[]>();
 
   const emit = (event: string, payload: unknown) => {
     if (event === "phase") phase = (payload as { phase: Phase }).phase;
@@ -157,6 +173,9 @@ export function createDemo(opts: {
         undo: 0,
       };
     });
+    clipState.clear();
+    history.clear();
+    for (const c of clips) clipState.set(c.id, c);
     return ["clips", { moments: d?.moments.length ?? 0, clips }];
   }
 
@@ -273,10 +292,36 @@ export function createDemo(opts: {
       lang = l;
     },
     openOutput: async () => {},
-    // Manual edits are not scripted yet: the review screen shows the refusal on the card.
-    clipWords: async () => ({ cues: [] }),
-    editClip: async () => Promise.reject("Manual edits are not available in the demo."),
-    undoClip: async () => Promise.reject("Manual edits are not available in the demo."),
+    clipWords: async () => {
+      await pause();
+      return { cues: DEMO_CUES.map((c) => ({ ...c, ats: [...c.ats] })) };
+    },
+    editClip: async (id, edit: ClipEdit) => {
+      await pause();
+      const clip = clipState.get(id);
+      if (!clip) throw `Demo: unknown clip ${id}`;
+      let next: Clip = { ...clip, undo: clip.undo + 1 };
+      if (edit.op === "trim") {
+        const duration = clip.duration + (edit.edge === "end" ? edit.delta : -edit.delta);
+        if (duration > MAX_CLIP_SECONDS) throw "Demo: trim refused";
+        next.duration = Math.max(1, duration);
+      } else if (edit.op === "text") {
+        const field = { hook: "hook", post_title: "title", post_description: "description" }[edit.field] as "hook" | "title" | "description";
+        next = { ...next, [field]: edit.text };
+      }
+      history.set(id, [...(history.get(id) ?? []), clip]);
+      clipState.set(id, next);
+      return next;
+    },
+    undoClip: async (id) => {
+      await pause();
+      const clip = clipState.get(id);
+      const previous = history.get(id)?.pop();
+      if (!clip || !previous || clip.undo <= 0) throw "Demo: nothing to undo";
+      const back = { ...previous, undo: clip.undo - 1 };
+      clipState.set(id, back);
+      return back;
+    },
     finishReview: async () => {},
   };
 
