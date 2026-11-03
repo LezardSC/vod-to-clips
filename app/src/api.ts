@@ -13,7 +13,30 @@ export type ClaudeStatus =
   | { kind: "NotLoggedIn" }
   | { kind: "Ready"; auth_method: string; subscription: string | null };
 export type Quota = { five_hour: number; seven_day: number };
-export type Clip = { id: number; file: string; title: string; description: string; duration: number };
+/** A published clip as the review screen shows it; `undo` counts the changes that can be undone. */
+export type Clip = {
+  id: number;
+  file: string;
+  title: string;
+  description: string;
+  hook: string;
+  duration: number;
+  undo: number;
+};
+/** One subtitle word of a clip as it is rendered (`factory subs --json`); `ats[0]` is its key for word edits. */
+export type Cue = {
+  ats: number[];
+  text: string;
+  whisper: string;
+  state: "plain" | "fixed" | "censored" | "auto" | "dropped";
+  streamer: boolean;
+};
+export type WordAction = "fix" | "censor" | "uncensor" | "drop" | "add_after" | "add_before" | "reset";
+/** A manual edit of a clip (`factory edit`). */
+export type ClipEdit =
+  | { op: "trim"; edge: "start" | "end"; delta: number }
+  | { op: "word"; at: number; action: WordAction; text?: string }
+  | { op: "text"; field: "hook" | "post_title" | "post_description"; text: string };
 export type Resume = { moments: number; clips: number };
 export type Done = { ok: boolean; message: string; files: string[] };
 
@@ -31,6 +54,12 @@ export const realApi = {
   getPrefs: () => invoke<string | null>("get_prefs"),
   setPrefs: (json: string) => invoke<void>("set_prefs", { json }),
   openOutput: () => invoke<void>("open_output"),
+  clipWords: (id: number) =>
+    invoke<string>("clip_words", { id }).then((json) => JSON.parse(json) as { cues: Cue[] }),
+  editClip: (id: number, edit: ClipEdit) =>
+    invoke<string>("edit_clip", { id, edit: JSON.stringify(edit) }).then((json) => JSON.parse(json) as Clip),
+  undoClip: (id: number) => invoke<string>("undo_clip", { id }).then((json) => JSON.parse(json) as Clip),
+  finishReview: () => invoke<void>("finish_review"),
 };
 
 export const realOn = <T>(event: string, handler: (payload: T) => void) =>

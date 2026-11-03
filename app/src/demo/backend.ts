@@ -152,7 +152,9 @@ export function createDemo(opts: {
         file: d?.clips.length ? joinPath(root, f) : f,
         title: moment?.hook ?? (m ? m[2].replace(/[_-]+/g, " ") : name),
         description: moment?.summary ?? "",
+        hook: "",
         duration: moment ? Math.max(1, Math.round(moment.end - moment.start)) : 30,
+        undo: 0,
       };
     });
     return ["clips", { moments: d?.moments.length ?? 0, clips }];
@@ -271,6 +273,11 @@ export function createDemo(opts: {
       lang = l;
     },
     openOutput: async () => {},
+    // Manual edits are not scripted yet: the review screen shows the refusal on the card.
+    clipWords: async () => ({ cues: [] }),
+    editClip: async () => Promise.reject("Manual edits are not available in the demo."),
+    undoClip: async () => Promise.reject("Manual edits are not available in the demo."),
+    finishReview: async () => {},
   };
 
   const on = (async <T>(event: string, handler: (payload: T) => void) => {

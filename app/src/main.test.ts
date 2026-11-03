@@ -48,6 +48,7 @@ describe("review wiring", () => {
         resumeJob: async () => {},
         cancelJob: async () => {},
         openOutput: async () => {},
+        finishReview: async () => {},
       },
       on: async (event: string, handler: Handler) => void handlers.set(event, handler),
     }));
@@ -62,8 +63,8 @@ describe("review wiring", () => {
   }
 
   const clips = [
-    { id: 1, file: "C:/clips/1.mp4", title: "one", description: "", duration: 30 },
-    { id: 2, file: "C:/clips/2.mp4", title: "two", description: "", duration: 40 },
+    { id: 1, file: "C:/clips/1.mp4", title: "one", description: "", hook: "", duration: 30, undo: 0 },
+    { id: 2, file: "C:/clips/2.mp4", title: "two", description: "", hook: "", duration: 40, undo: 0 },
   ];
 
   it("reviewing_phase_shows_review_screen", async () => {
@@ -97,7 +98,7 @@ describe("review wiring", () => {
     handlers.get("phase")!({ phase: { kind: "Reviewing" }, busy: false });
     document.querySelector<HTMLButtonElement>("#finish")!.click();
     const screen = document.querySelector("#screen")!;
-    expect(screen.querySelector("h2")!.textContent).toBe("Your clips are ready.");
+    await vi.waitFor(() => expect(screen.querySelector("h2")!.textContent).toBe("Your clips are ready."));
     expect([...screen.querySelectorAll("li")].map((li) => li.textContent)).toEqual(clips.map((c) => c.file));
   });
 });
