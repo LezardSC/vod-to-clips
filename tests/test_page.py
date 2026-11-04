@@ -109,7 +109,7 @@ def test_second_build_skips_unchanged_previews(wd, monkeypatch):
     write(wd, [moment(1, 1, 6, "a"), moment(2, 8, 14, "b")], [layout(1, 0.9), layout(2, 0.5)])
     build(wd)
     assert calls[2:] == [(1, 6)]  # only the changed window
-    assert sorted(stills[2:]) == ["1.png", "2.png"]  # window change and layout change
+    assert sorted(stills[2:]) == [".1.tmp.png", ".2.tmp.png"]  # window change and layout change
 
 
 def test_every_moment_type_has_a_label_in_both_languages():
@@ -263,3 +263,23 @@ def test_trim_moment_moves_the_layout_stamp(wd, tmp_path, capsys):
     wd.layout_src(1).write_text(json.dumps({"start": 1, "end": 5}))
     assert run_trim(wd, tmp_path, "1", "--end", "0.5") == 0
     assert json.loads(wd.layout_src(1).read_text()) == {"start": 1, "end": 5.5}
+
+
+@pytest.mark.parametrize("error", [FfmpegError("ffmpeg", "boom"), OSError("disk full")])
+def test_trim_moment_failed_media_puts_the_files_back(wd, tmp_path, monkeypatch, capsys, error):
+    write(wd, [moment(1, 1, 5, "a")], [layout(1, 0.9)])
+    wd.layout_src(1).write_text(json.dumps({"start": 1, "end": 5}))
+    build(wd)
+    preview = wd.output_dir / "_validation" / "previews" / "1.mp4"
+    before = wd.moments.read_bytes(), wd.layout_src(1).read_bytes(), preview.read_bytes()
+
+    def fail(vod, s, e, out):
+        out.write_bytes(b"partial")
+        raise error
+
+    monkeypatch.setattr(page, "_preview", fail)
+    capsys.readouterr()
+    assert run_trim(wd, tmp_path, "1", "--end", "0.5") != 0
+    assert str(error) in capsys.readouterr().err
+    assert (wd.moments.read_bytes(), wd.layout_src(1).read_bytes(), preview.read_bytes()) == before  # still the old window
+    assert not list(preview.parent.glob(".*"))  # no partial left behind

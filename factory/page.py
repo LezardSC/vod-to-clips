@@ -3,6 +3,7 @@
 import hashlib
 import html
 import json
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -54,6 +55,16 @@ def _preview(vod: Path, start: float, end: float, out: Path) -> None:
     ffmpeg("-ss", f"{start:.3f}", "-i", vod, "-t", f"{end - start:.3f}",
            "-map", "0:v:0", "-map", "0:a:0", "-vf", "scale=640:-2", "-c:v", "libx264", "-crf", "32",
            "-preset", "veryfast", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", out)
+
+
+def _replacing(out: Path, make: Callable[[Path], None]) -> None:
+    """`make(path)` writes the new file next to `out`, which it replaces once complete: a failure leaves `out` whole."""
+    tmp = out.with_name(f".{out.stem}.tmp{out.suffix}")
+    try:
+        make(tmp)
+        os.replace(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _fresh(out: Path, key) -> bool:
@@ -114,7 +125,7 @@ def collect(wd: WorkDir, progress: Callable[[int, int], None] | None = None) -> 
         window = {"start": m.start, "end": m.end}
         prev = root / "previews" / f"{m.id}.mp4"
         if not _fresh(prev, window):
-            _preview(wd.vod, m.start, m.end, prev)
+            _replacing(prev, lambda path: _preview(wd.vod, m.start, m.end, path))
             _stamp(prev, window)
         png = dbg_out = None
         if lay:
@@ -123,7 +134,7 @@ def collect(wd: WorkDir, progress: Callable[[int, int], None] | None = None) -> 
             key = {**window, "layout": hashlib.sha256(lay_path.read_bytes()).hexdigest(),
                    "prefs": layout_prefs.model_dump()}
             if not _fresh(png, key):
-                still(wd.vod, lay, (m.start + m.end) / 2, png, layout_prefs)
+                _replacing(png, lambda path: still(wd.vod, lay, (m.start + m.end) / 2, path, layout_prefs))
                 _stamp(png, key)
             dbg = wd.layout_debug(m.id)
             if dbg.exists():
