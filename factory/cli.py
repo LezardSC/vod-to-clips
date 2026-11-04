@@ -17,7 +17,7 @@ from . import history, output
 from .edits import EditError, apply_edit, trim_moment
 from .output import OutputError
 from .render import RenderError, render_clip
-from .schemas import ClipEditRequest, Layout, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
+from .schemas import ClipEditRequest, Layout, MomentList, Recipe, SchemaError, SubtitleEdits, TrimEdit, load_json
 from .subtitles import apply_edits, clip_segments, clip_words, subtitle_cues
 from .transcribe import merge_window, retranscribe_window
 from .transcript import load as load_transcript
@@ -105,8 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("trim-moment", help="move the start or end of a proposed moment (validation); prints its new data as JSON")
     s.add_argument("vod")
     s.add_argument("id", type=int)
-    s.add_argument("edge", choices=["start", "end"])
-    s.add_argument("delta", type=float, help="seconds; positive moves the edge later")
+    s.add_argument("--start", type=float, default=0.0, help="seconds the start moves; positive = later")
+    s.add_argument("--end", type=float, default=0.0, help="seconds the end moves; positive = later")
 
     s = sub.add_parser("history", help="the undo history of the published clips")
     s.add_argument("action", choices=["snapshot", "prune", "undo", "finish"])
@@ -393,7 +393,7 @@ def _cmd_trim_moment(args, wd: WorkDir) -> int:
     if _load_moments(wd) is None:
         return 2
     try:
-        trim_moment(wd, args.id, args.edge, args.delta)
+        trim_moment(wd, args.id, TrimEdit(op="trim", start=args.start, end=args.end))
     except (EditError, SchemaError) as e:
         print(str(e), file=sys.stderr)
         return 2

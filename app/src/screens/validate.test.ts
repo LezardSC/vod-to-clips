@@ -256,7 +256,7 @@ describe("validate screen", () => {
       const video = root.querySelector("video")!;
       await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
       expect(mocked.trimMoment).toHaveBeenCalledTimes(1);
-      expect(mocked.trimMoment).toHaveBeenCalledWith(1, "end", 0.2);
+      expect(mocked.trimMoment).toHaveBeenCalledWith(1, 0, 0.2);
       expect(root.querySelector("video")).not.toBe(video);
       expect(root.querySelector(".length")?.textContent).toBe("10.5 s");
       expect(send.disabled).toBe(false);
@@ -271,6 +271,15 @@ describe("validate screen", () => {
       expect(root.querySelector<HTMLElement>(".card-error")!.hidden).toBe(false);
       expect(root.querySelector(".moment.locked")).toBeNull();
       expect(send.disabled).toBe(false);
+    });
+
+    it("a_burst_on_both_edges_is_one_trim", async () => {
+      mocked.trimMoment.mockResolvedValue(moment(1));
+      const { click } = setup();
+      click("start", "-0.5");
+      click("end", "0.1");
+      await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
+      expect(mocked.trimMoment.mock.calls).toEqual([[1, -0.5, 0.1]]);
     });
 
     it("trim_buttons_are_disabled_while_claude_works", () => {

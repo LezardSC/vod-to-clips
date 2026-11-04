@@ -11,8 +11,8 @@ from .checks import vod_duration
 from .lang import tr
 from .paths import WorkDir, write_atomic
 from .revision import prune_subs
-from .schemas import (ClipEdit, Moment, MomentList, Recipe, SchemaError, SpeakerSpan, SubFix, SubtitleEdits, TextEdit,
-                      TrimEdit, WordEdit, load_json)
+from .schemas import (ClipEdit, Moment, MomentList, Recipe, SchemaError, Span, SpeakerSpan, SubFix, SubtitleEdits,
+                      TextEdit, TrimEdit, WordEdit, load_json)
 from .subtitles import MATCH_TOL, Cue, censor_word, clip_words, subtitle_cues
 
 MIN_KEPT_SECONDS = 0.5  # a trim never leaves less than this of the edge's span
@@ -49,63 +49,74 @@ def _trim_speakers(speakers: list[SpeakerSpan], old: tuple[float, float], new: t
     return out
 
 
-def _trim(wd: WorkDir, moment_id: int, edit: TrimEdit) -> Next:
-    recipe = load_json(Recipe, wd.recipe(moment_id))
-    ml = load_json(MomentList, wd.moments)
+def _moved_edges(first: Span, last: Span, edit: TrimEdit, length: float) -> tuple[float, float]:
+    """Where the edit puts the start of `first` and the end of `last` (the same span in a one-part clip), clamped to
+    the VOD; refused when a part would keep too little."""
+    start = min(max(first.start + edit.start, 0.0), length)
+    end = min(max(last.end + edit.end, 0.0), length)
+    first_end, last_start = (end, start) if first is last else (first.end, last.start)
+    if edit.start and start >= first_end - MIN_KEPT_SECONDS:
+        raise EditError(tr("le début ne peut pas passer si près de la fin", "the start cannot go that close to the end"))
+    if edit.end and end <= last_start + MIN_KEPT_SECONDS:
+        raise EditError(tr("la fin ne peut pas passer si près du début", "the end cannot go that close to the start"))
+    return start, end
+
+
+def _moved_moment(moment: Moment, start: float, end: float) -> Moment:
+    speakers = _trim_speakers(moment.speakers, (moment.start, moment.end), (start, end))
+    try:
+        return Moment.model_validate({**moment.model_dump(), "start": start, "end": end,
+                                      "speakers": [s.model_dump() for s in speakers]})
+    except ValidationError as e:
+        raise EditError(tr(f"découpe refusée : {_pydantic_message(e)}", f"trim refused: {_pydantic_message(e)}")) from e
+
+
+def _find_moment(ml: MomentList, moment_id: int) -> Moment:
     moment = next((m for m in ml.moments if m.id == moment_id), None)
     if moment is None:
         raise EditError(tr(f"moment {moment_id} inconnu", f"unknown moment {moment_id}"))
+    return moment
+
+
+def _write_moment(wd: WorkDir, ml: MomentList, new: Moment) -> None:
+    write_atomic(wd.moments, _dump(MomentList(vod=ml.vod, moments=[new if m.id == new.id else m for m in ml.moments])))
+
+
+def _trim(wd: WorkDir, moment_id: int, edit: TrimEdit) -> Next:
+    recipe = load_json(Recipe, wd.recipe(moment_id))
+    ml = load_json(MomentList, wd.moments)
+    moment = _find_moment(ml, moment_id)
     if wd.subs(moment_id).exists():
         load_json(SubtitleEdits, wd.subs(moment_id))  # an unreadable file must fail before anything is written
     spans = [s.model_copy() for s in recipe.spans]
     first, last = spans[0], spans[-1]
-    old = (first.start, last.end)
-    edge = first if edit.edge == "start" else last
-    attr = edit.edge
-    value = min(max(getattr(edge, attr) + edit.delta, 0.0), vod_duration(wd))
-    if edit.edge == "start" and value >= first.end - MIN_KEPT_SECONDS:
-        raise EditError(tr("le début ne peut pas passer si près de la fin de ce passage", "the start cannot go that close to the end of its part"))
-    if edit.edge == "end" and value <= last.start + MIN_KEPT_SECONDS:
-        raise EditError(tr("la fin ne peut pas passer si près du début de ce passage", "the end cannot go that close to the start of its part"))
-    if value == getattr(edge, attr):
+    start, end = _moved_edges(first, last, edit, vod_duration(wd))
+    if (start, end) == (first.start, last.end):
         return "none"
-    setattr(edge, attr, value)
-    new = (first.start, last.end)
+    first.start, last.end = start, end
+    new_moment = _moved_moment(moment, start, end)
     try:
         new_recipe = Recipe.model_validate({**recipe.model_dump(), "spans": [s.model_dump() for s in spans]})
-        new_moment = Moment.model_validate({**moment.model_dump(), "start": new[0], "end": new[1],
-                                            "speakers": [s.model_dump() for s in _trim_speakers(moment.speakers, (moment.start, moment.end), new)]})
     except ValidationError as e:
         raise EditError(tr(f"découpe refusée : {_pydantic_message(e)}", f"trim refused: {_pydantic_message(e)}")) from e
     write_atomic(wd.recipe(moment_id), _dump(new_recipe))
-    write_atomic(wd.moments, _dump(MomentList(vod=ml.vod, moments=[new_moment if m.id == moment_id else m for m in ml.moments])))
+    _write_moment(wd, ml, new_moment)
     prune_subs(wd, moment_id)
     return "render"
 
 
-def trim_moment(wd: WorkDir, moment_id: int, edge: Literal["start", "end"], delta: float) -> bool:
-    """Move one edge of a proposed moment (validation, nothing rendered yet) in `moments.json`, `speakers` following it.
+def trim_moment(wd: WorkDir, moment_id: int, edit: TrimEdit) -> bool:
+    """Move the edges of a proposed moment (validation, nothing rendered yet) in `moments.json`.
 
-    Same rules as `_trim`, on the moment's window. Returns whether the window changed; a refused edit writes nothing.
+    The rules of `_trim`, on the moment's window. Returns whether the window changed; a refused edit writes nothing.
     """
     ml = load_json(MomentList, wd.moments)
-    moment = next((m for m in ml.moments if m.id == moment_id), None)
-    if moment is None:
-        raise EditError(tr(f"moment {moment_id} inconnu", f"unknown moment {moment_id}"))
-    value = min(max(getattr(moment, edge) + delta, 0.0), vod_duration(wd))
-    if edge == "start" and value >= moment.end - MIN_KEPT_SECONDS:
-        raise EditError(tr("le début ne peut pas passer si près de la fin du moment", "the start cannot go that close to the end of the moment"))
-    if edge == "end" and value <= moment.start + MIN_KEPT_SECONDS:
-        raise EditError(tr("la fin ne peut pas passer si près du début du moment", "the end cannot go that close to the start of the moment"))
-    if value == getattr(moment, edge):
+    moment = _find_moment(ml, moment_id)
+    window = Span(start=moment.start, end=moment.end)
+    start, end = _moved_edges(window, window, edit, vod_duration(wd))
+    if (start, end) == (moment.start, moment.end):
         return False
-    new = (value, moment.end) if edge == "start" else (moment.start, value)
-    try:
-        new_moment = Moment.model_validate({**moment.model_dump(), "start": new[0], "end": new[1],
-                                            "speakers": [s.model_dump() for s in _trim_speakers(moment.speakers, (moment.start, moment.end), new)]})
-    except ValidationError as e:
-        raise EditError(tr(f"découpe refusée : {_pydantic_message(e)}", f"trim refused: {_pydantic_message(e)}")) from e
-    write_atomic(wd.moments, _dump(MomentList(vod=ml.vod, moments=[new_moment if m.id == moment_id else m for m in ml.moments])))
+    _write_moment(wd, ml, _moved_moment(moment, start, end))
     return True
 
 

@@ -4,7 +4,8 @@ import pytest
 
 from factory.config import MAX_CLIP_SECONDS
 from factory.edits import EditError, apply_edit
-from factory.schemas import ClipEditRequest, TextEdit, TrimEdit, WordEdit
+from factory.subtitles import clip_words, subtitle_cues
+from factory.schemas import ClipEditRequest, Span, SubtitleEdits, TextEdit, TrimEdit, WordEdit
 
 from conftest import moment_dict
 from test_render import wd, write_recipe  # noqa: F401  (fixture)
@@ -33,27 +34,27 @@ def set_moment(wd, **kw):
 
 
 def test_edit_request_parses_by_op():
-    assert isinstance(ClipEditRequest.model_validate({"edit": {"op": "trim", "edge": "end", "delta": 1}}).edit, TrimEdit)
+    assert isinstance(ClipEditRequest.model_validate({"edit": {"op": "trim", "end": 1}}).edit, TrimEdit)
     assert isinstance(ClipEditRequest.model_validate({"edit": {"op": "text", "field": "hook", "text": "x"}}).edit, TextEdit)
 
 
 def test_trim_end_later(wd):
     write_recipe(wd)
-    assert apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=0.5)) == "render"
+    assert apply_edit(wd, 1, TrimEdit(op="trim", end=0.5)) == "render"
     assert recipe(wd)["spans"][-1]["end"] == 9.5
     assert moment(wd)["end"] == 9.5
 
 
 def test_trim_start_later_shortens(wd):
     write_recipe(wd)
-    apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=0.5))
+    apply_edit(wd, 1, TrimEdit(op="trim", start=0.5))
     assert recipe(wd)["spans"][0]["start"] == 1.5
     assert moment(wd)["start"] == 1.5
 
 
 def test_trim_clamped_at_zero(wd):
     write_recipe(wd)
-    apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=-5))
+    apply_edit(wd, 1, TrimEdit(op="trim", start=-5))
     assert recipe(wd)["spans"][0]["start"] == 0.0
 
 
@@ -63,7 +64,7 @@ def test_trim_refused_leaves_files_untouched(wd):
     files = [wd.recipe(1), wd.moments, wd.subs(1)]
     before = [f.read_bytes() for f in files]
     with pytest.raises(EditError):
-        apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=3.0))
+        apply_edit(wd, 1, TrimEdit(op="trim", start=3.0))
     assert [f.read_bytes() for f in files] == before
 
 
@@ -72,7 +73,7 @@ def test_trim_too_long_refused(wd, monkeypatch):
     monkeypatch.setattr("factory.schemas.MAX_CLIP_SECONDS", 8.2)
     before = [wd.recipe(1).read_bytes(), wd.moments.read_bytes()]
     with pytest.raises(EditError):
-        apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=0.5))
+        apply_edit(wd, 1, TrimEdit(op="trim", end=0.5))
     assert [wd.recipe(1).read_bytes(), wd.moments.read_bytes()] == before
     assert MAX_CLIP_SECONDS > 8.2
 
@@ -81,9 +82,9 @@ def test_trim_adjusts_speakers(wd):
     write_recipe(wd)
     spk = [{"start": 1, "end": 5, "speaker": "streamer"}, {"start": 5, "end": 9, "speaker": "content"}]
     set_moment(wd, start=1.0, end=9.0, speakers=spk)
-    apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=-2))
+    apply_edit(wd, 1, TrimEdit(op="trim", end=-2))
     assert [(s["start"], s["end"]) for s in moment(wd)["speakers"]] == [(1, 5), (5, 7)]
-    apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=3))
+    apply_edit(wd, 1, TrimEdit(op="trim", end=3))
     assert moment(wd)["speakers"][-1]["end"] == 10
 
 
@@ -91,14 +92,14 @@ def test_trim_drops_speaker_span_outside(wd):
     write_recipe(wd)
     spk = [{"start": 1, "end": 5, "speaker": "streamer"}, {"start": 5, "end": 9, "speaker": "content"}]
     set_moment(wd, start=1.0, end=9.0, speakers=spk)
-    apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=-5))
+    apply_edit(wd, 1, TrimEdit(op="trim", end=-5))
     assert [(s["start"], s["end"]) for s in moment(wd)["speakers"]] == [(1, 4)]
 
 
 def test_trim_prunes_subtitle_edits(wd):
     write_recipe(wd)
     wd.subs(1).write_text(json.dumps({"moment_id": 1, "fixes": [{"at": 3.5, "text": "monde"}]}))
-    apply_edit(wd, 1, TrimEdit(op="trim", edge="end", delta=-5.8))
+    apply_edit(wd, 1, TrimEdit(op="trim", end=-5.8))
     assert subs(wd)["fixes"] == []
 
 
@@ -222,7 +223,7 @@ def test_trim_unchanged_after_clamp_returns_none(wd):
     write_recipe(wd, spans=[{"start": 0.0, "end": 9.0}])
     files = [wd.recipe(1), wd.moments]
     before = [f.read_bytes() for f in files]
-    assert apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=-5)) == "none"
+    assert apply_edit(wd, 1, TrimEdit(op="trim", start=-5)) == "none"
     assert [f.read_bytes() for f in files] == before
 
 
@@ -237,6 +238,22 @@ def test_reset_fixed_cue_leaves_a_separately_dropped_neighbour(wd):
 def test_trim_past_hand_fixed_word_keeps_word_edits_working(wd):
     write_recipe(wd)
     apply_edit(wd, 1, word(2.0, "fix", "salue"))
-    apply_edit(wd, 1, TrimEdit(op="trim", edge="start", delta=1.3))
+    apply_edit(wd, 1, TrimEdit(op="trim", start=1.3))
     assert subs(wd)["fixes"] == [] and 2.0 not in subs(wd)["streamer"]
     assert apply_edit(wd, 1, word(2.5, "fix", "tous")) == "render"
+
+
+def test_trim_both_edges_is_one_edit(wd):
+    write_recipe(wd)
+    assert apply_edit(wd, 1, TrimEdit(op="trim", start=0.5, end=0.5)) == "render"
+    span = recipe(wd)["spans"][0]
+    assert (span["start"], span["end"]) == (1.5, 9.5)
+    assert (moment(wd)["start"], moment(wd)["end"]) == (1.5, 9.5)
+
+
+def test_trim_both_edges_refused_as_a_whole(wd):
+    write_recipe(wd)
+    before = wd.recipe(1).read_bytes()
+    with pytest.raises(EditError):
+        apply_edit(wd, 1, TrimEdit(op="trim", start=4, end=-4))
+    assert wd.recipe(1).read_bytes() == before

@@ -42,8 +42,8 @@ describe("clip edit tabs", () => {
     expect(apply).toHaveBeenCalledTimes(1);
     const edit = apply.mock.calls[0][0] as Extract<ClipEdit, { op: "trim" }>;
     expect(edit.op).toBe("trim");
-    expect(edit.edge).toBe("end");
-    expect(edit.delta).toBeCloseTo(0.5);
+    expect(edit.start).toBe(0);
+    expect(edit.end).toBeCloseTo(0.5);
   });
 
   it("trim_preview_shows_new_length", () => {
@@ -56,22 +56,13 @@ describe("clip edit tabs", () => {
     expect(pane.querySelector(".length")!.textContent).toBe("42.0 s → 42.4 s");
   });
 
-  it("trim_burst_on_both_edges_sends_start_then_end_and_stops_on_failure", async () => {
+  it("trim_burst_on_both_edges_is_one_edit", async () => {
     const apply = vi.fn(async (_edit: ClipEdit) => true);
     const pane = trimTab(clip(), apply);
     press(pane, 'button[data-edge="start"][data-step="-0.5"]');
     press(pane, 'button[data-edge="end"][data-step="0.1"]');
     await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
-    expect(apply.mock.calls.map((c) => c[0])).toEqual([
-      { op: "trim", edge: "start", delta: -0.5 },
-      { op: "trim", edge: "end", delta: 0.1 },
-    ]);
-    const refused = vi.fn(async (_edit: ClipEdit) => false);
-    const other = trimTab(clip(), refused);
-    press(other, 'button[data-edge="start"][data-step="0.5"]');
-    press(other, 'button[data-edge="end"][data-step="0.5"]');
-    await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
-    expect(refused.mock.calls.map((c) => c[0])).toEqual([{ op: "trim", edge: "start", delta: 0.5 }]);
+    expect(apply.mock.calls.map((c) => c[0])).toEqual([{ op: "trim", start: -0.5, end: 0.1 }]);
   });
 
   it("trim_clicks_that_cancel_out_leave_nothing_pending", async () => {

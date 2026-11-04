@@ -92,7 +92,7 @@ function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
     trim.dispatchEvent(new Event(REFRESH));
     article.dispatchEvent(new Event(PENDING, { bubbles: true }));
     try {
-      Object.assign(m, await api.trimMoment(m.id, edit.edge, edit.delta));
+      Object.assign(m, await api.trimMoment(m.id, edit.start, edit.end));
       length.duration = m.end - m.start;
       const fresh = `?v=${Date.now()}`;
       const next = player(convertFileSrc(m.preview) + fresh);
