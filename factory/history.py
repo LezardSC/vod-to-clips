@@ -13,14 +13,14 @@ import shutil
 from pathlib import Path
 from typing import Literal
 
-from . import output
+from . import output, render
+from .history_entries import VIDEO, clip_dir, entries, meta, newest, set_meta
 from .lang import tr
-from .paths import WorkDir, write_atomic
+from .paths import WorkDir
 from .schemas import ClipFiles, Recipe
 
 _FILES = ("recipe.json", "subs.json", "layout.json", "layout_src.json")
 _MOMENT = "moment.json"
-_VIDEO = "video.mp4"
 _RECORD = "rendered.json"
 _UNDONE = "undone.mp4"  # the clip an undo is replacing, for the instant between its two moves
 
@@ -33,35 +33,10 @@ class HistoryError(Exception):
 
 # --- reading ----------------------------------------------------------------------------------------------------
 
-def _clip_dir(wd: WorkDir, moment_id: int) -> Path:
-    return wd.history_dir / str(moment_id)
-
-
 def _clip_ids(wd: WorkDir) -> list[int]:
     if not wd.history_dir.is_dir():
         return []
     return sorted(int(p.name) for p in wd.history_dir.iterdir() if p.is_dir() and p.name.isdigit())
-
-
-def _entries(wd: WorkDir, moment_id: int) -> list[Path]:
-    """The clip's entries, oldest first."""
-    d = _clip_dir(wd, moment_id)
-    if not d.is_dir():
-        return []
-    return sorted((p for p in d.iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name))
-
-
-def _newest(wd: WorkDir, moment_id: int) -> Path | None:
-    entries = _entries(wd, moment_id)
-    return entries[-1] if entries else None
-
-
-def _meta(entry: Path) -> dict:
-    return json.loads((entry / "entry.json").read_text(encoding="utf-8"))
-
-
-def _set_meta(entry: Path, meta: dict) -> None:
-    write_atomic(entry / "entry.json", json.dumps(meta, indent=2, ensure_ascii=False))
 
 
 def _sources(wd: WorkDir, moment_id: int) -> dict[str, Path]:
@@ -162,7 +137,7 @@ def _put_back(wd: WorkDir, moment_id: int, state: State) -> None:
 
 def _drop(wd: WorkDir, moment_id: int, entry: Path) -> None:
     shutil.rmtree(entry)
-    d = _clip_dir(wd, moment_id)
+    d = clip_dir(wd, moment_id)
     if d.is_dir() and not any(d.iterdir()):
         d.rmdir()
 
@@ -180,10 +155,10 @@ def _put_clip_back(wd: WorkDir, moment_id: int, video: Path, record: ClipFiles |
         return
     mp4 = Path(record.mp4)
     if mp4.exists():
-        output._keep_version(wd.output_dir, mp4.stem, video, keep=output._move_across)
+        output.keep_version(wd.output_dir, mp4.stem, video, keep=output.move_across)
         return
-    output._move_across(video, mp4)
-    rec = output._read_rendered(wd)
+    output.move_across(video, mp4)
+    rec = output.read_rendered(wd)
     rec.clips[moment_id] = record
     output.save_rendered(wd, rec)
 
@@ -196,9 +171,9 @@ def snapshot(wd: WorkDir, moment_id: int, kind: Literal["manual", "agent"]) -> i
     if state["recipe.json"] is None:
         raise HistoryError(tr(f"clip {moment_id} : pas de recette, rien à sauvegarder",
                               f"clip {moment_id}: no recipe, nothing to save"))
-    entries = _entries(wd, moment_id)
-    n = int(entries[-1].name) + 1 if entries else 1
-    entry = _clip_dir(wd, moment_id) / str(n)
+    last = newest(wd, moment_id)
+    n = int(last.name) + 1 if last else 1
+    entry = clip_dir(wd, moment_id) / str(n)
     clip = output.load_rendered(wd).clips.get(moment_id)
     entry.mkdir(parents=True)
     try:
@@ -207,37 +182,23 @@ def snapshot(wd: WorkDir, moment_id: int, kind: Literal["manual", "agent"]) -> i
                 (entry / name).write_text(text, encoding="utf-8")
         if clip is not None:
             (entry / _RECORD).write_text(clip.model_dump_json(indent=2), encoding="utf-8")
-        _set_meta(entry, {"mp4": clip.mp4 if clip else None, "kind": kind, "open": True})
+        set_meta(entry, {"mp4": clip.mp4 if clip else None, "kind": kind, "open": True})
     except BaseException:
         _drop(wd, moment_id, entry)
         raise
     return n
 
 
-def open_entry(wd: WorkDir, moment_id: int) -> Path | None:
-    """The clip's newest entry if its change is still being made."""
-    entry = _newest(wd, moment_id)
-    return entry if entry is not None and _meta(entry)["open"] else None
-
-
 def close(wd: WorkDir, moment_id: int) -> None:
     """The change is over: a later publish no longer goes to this entry."""
-    entry = _newest(wd, moment_id)
+    entry = newest(wd, moment_id)
     if entry is not None:
-        _set_meta(entry, {**_meta(entry), "open": False})
-
-
-def replaced_slot(wd: WorkDir, moment_id: int) -> Path | None:
-    """Where the clip replaced by a publish goes: the newest open entry's video.mp4 if it holds none yet."""
-    entry = open_entry(wd, moment_id)
-    if entry is None or (entry / _VIDEO).exists():
-        return None
-    return entry / _VIDEO
+        set_meta(entry, {**meta(entry), "open": False})
 
 
 def steps(wd: WorkDir, moment_id: int) -> int:
     """How many changes of the clip can be undone."""
-    return len(_entries(wd, moment_id))
+    return len(entries(wd, moment_id))
 
 
 def prune(wd: WorkDir) -> list[int]:
@@ -245,12 +206,12 @@ def prune(wd: WorkDir) -> list[int]:
     of the clips whose open entry was kept."""
     kept = []
     for i in _clip_ids(wd):
-        for entry in _entries(wd, i):
-            meta = _meta(entry)
-            if not meta["open"]:
+        for entry in entries(wd, i):
+            info = meta(entry)
+            if not info["open"]:
                 continue
-            _set_meta(entry, {**meta, "open": False})
-            if not (entry / _VIDEO).exists() and _same(_saved(entry), _state(wd, i)):
+            set_meta(entry, {**info, "open": False})
+            if not (entry / VIDEO).exists() and _same(_saved(entry), _state(wd, i)):
                 _drop(wd, i, entry)
             elif i not in kept:
                 kept.append(i)
@@ -260,10 +221,10 @@ def prune(wd: WorkDir) -> list[int]:
 def rollback(wd: WorkDir, moment_id: int) -> None:
     """A manual edit failed: put the clip's files back, and its clip if the failed publish had set it aside in the
     entry, then forget the entry."""
-    entry = _newest(wd, moment_id)
+    entry = newest(wd, moment_id)
     if entry is None:
         return
-    _put_clip_back(wd, moment_id, entry / _VIDEO, _record(entry))
+    _put_clip_back(wd, moment_id, entry / VIDEO, _record(entry))
     _put_back(wd, moment_id, _saved(entry))
     _drop(wd, moment_id, entry)
 
@@ -271,15 +232,15 @@ def rollback(wd: WorkDir, moment_id: int) -> None:
 def undo(wd: WorkDir, moment_id: int) -> Path:
     """Undo the clip's last change: its files, and its video when the entry holds it (no render); the undone clip
     is discarded. Returns the current .mp4. Files are left as they were when it fails."""
-    entry = _newest(wd, moment_id)
+    entry = newest(wd, moment_id)
     if entry is None:
         raise HistoryError(tr(f"clip {moment_id} : rien à annuler", f"clip {moment_id}: nothing to undo"))
-    meta, saved = _meta(entry), _saved(entry)
+    info, saved = meta(entry), _saved(entry)
     recipe = Recipe.model_validate_json(saved["recipe.json"])
-    target = output._clip_path(wd, moment_id, recipe)
+    target = output.clip_path(wd, moment_id, recipe)
     clip = output.load_rendered(wd).clips.get(moment_id)
     current = Path(clip.mp4) if clip else None
-    video = entry / _VIDEO
+    video = entry / VIDEO
     before = _state(wd, moment_id)
 
     staged = _stage(_writes(wd, moment_id, saved))
@@ -290,16 +251,16 @@ def undo(wd: WorkDir, moment_id: int) -> Path:
         if video.exists():
             undone = entry / _UNDONE
             if current is not None:
-                output._move_across(current, undone)
+                output.move_across(current, undone)
             try:
-                output._move_across(video, target)
+                output.move_across(video, target)
             except output.OutputError:
                 if current is not None:
-                    output._move_across(undone, current)
+                    output.move_across(undone, current)
                 raise
         elif current is not None and _same(before, saved, ignore_post=True):
             if target != current:
-                output._move_across(current, target)
+                output.move_across(current, target)
         else:
             rerender = True
     except BaseException:
@@ -308,22 +269,21 @@ def undo(wd: WorkDir, moment_id: int) -> Path:
     _commit(staged)
 
     if rerender:
-        from .render import render_clip  # render imports output, which imports this module
         # Open again so the publish moves the undone clip into this entry, deleted with it below.
-        _set_meta(entry, {**meta, "open": True})
+        set_meta(entry, {**info, "open": True})
         try:
-            target = render_clip(wd, moment_id)
+            target = render.render_clip(wd, moment_id)
         except BaseException:
             _put_clip_back(wd, moment_id, video, clip)
             _put_back(wd, moment_id, before)
-            _set_meta(entry, meta)
+            set_meta(entry, info)
             raise
 
     if not rerender:  # a render recorded its own clip
         # The record from before the change: it may lag behind the files when they had changes not rendered yet.
         record = _record(entry) or ClipFiles(mp4=str(target), recipe=recipe.model_dump(),
-                                             subs=output._read_subs(wd, moment_id))
-        rec = output._read_rendered(wd)
+                                             subs=output.read_subs(wd, moment_id))
+        rec = output.read_rendered(wd)
         rec.clips[moment_id] = record.model_copy(update={"mp4": str(target)})
         output.save_rendered(wd, rec)
     _drop(wd, moment_id, entry)
@@ -333,15 +293,15 @@ def undo(wd: WorkDir, moment_id: int) -> Path:
 def _recover_undone(wd: WorkDir, moment_id: int) -> None:
     """An undo whose moves failed both ways left the current clip in its entry: put it back at its path (OutputError,
     history kept, when that cannot be done)."""
-    for entry in _entries(wd, moment_id):
+    for entry in entries(wd, moment_id):
         undone = entry / _UNDONE
         if not undone.exists():
             continue
-        clip = output._read_rendered(wd).clips.get(moment_id)
+        clip = output.read_rendered(wd).clips.get(moment_id)
         if clip is None or Path(clip.mp4).exists():
             raise output.OutputError(tr(f"clip {moment_id} : {undone} n'a pas pu être remis à sa place, le récupérer à la main",
                                         f"clip {moment_id}: {undone} could not be put back, recover it by hand"))
-        output._move_across(undone, Path(clip.mp4))
+        output.move_across(undone, Path(clip.mp4))
 
 
 def finish(wd: WorkDir) -> list[Path]:
@@ -352,14 +312,14 @@ def finish(wd: WorkDir) -> list[Path]:
         _recover_undone(wd, i)
         # The first entry holding a video: earlier entries changed only the title, so this is the clip from before
         # the session (under the name it had when it was replaced).
-        for entry in _entries(wd, i):
-            if (entry / _VIDEO).exists():
-                mp4 = _meta(entry)["mp4"]
+        for entry in entries(wd, i):
+            if (entry / VIDEO).exists():
+                mp4 = meta(entry)["mp4"]
                 stem = Path(mp4).stem if mp4 else f"{i:02d}_clip"
-                moved += output._keep_version(wd.output_dir, stem, entry / _VIDEO, keep=output._move_across)
+                moved += output.keep_version(wd.output_dir, stem, entry / VIDEO, keep=output.move_across)
                 break
         # Dropped clip by clip: finishing again after a failure does not move an in-between version.
-        shutil.rmtree(_clip_dir(wd, i))
+        shutil.rmtree(clip_dir(wd, i))
     if wd.history_dir.exists():
         shutil.rmtree(wd.history_dir)
     return moved

@@ -2,15 +2,13 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, type Clip, type ClipEdit } from "../api";
 import { type Key, t } from "../i18n";
 import { PENDING, REFRESH, SHOWN, seconds, subtitlesTab, textTab, trimTab } from "./clipedit";
-import { el, player, releaseVideos, roundParts } from "./dom";
+import { el, errorMessage, player, releaseVideos, roundParts } from "./dom";
 import { type ChangeRequest, changeRequests } from "./validate";
 
 /** One message for the whole review round; the skill's review mode applies it. */
 export function clipChangeMessage(requests: ChangeRequest[], note: string): string {
   return `Clip changes: ${roundParts(requests, note)}.`;
 }
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type Card = {
   article: HTMLElement;
@@ -70,7 +68,7 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
     } catch (e) {
       // Nothing changed: the same clip, its video back, the card usable again.
       rendering = false;
-      error.textContent = message(e);
+      error.textContent = errorMessage(e);
       error.hidden = false;
       reload();
       sync();

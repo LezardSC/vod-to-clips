@@ -171,11 +171,12 @@ New `factory` subcommands (machine-read output, English, JSON), called by the Ru
 - `factory edit <vod> <id> <edit-json>`: validates and applies one edit (the shapes of section 4), saves the undo entry,
   renders if needed, prints the new clip card (`id`, file, title, description, duration). On error: nothing changed,
   exit ≠ 0, the message on stderr.
-- `factory undo <vod> <id>`: restores the newest history entry (section 5), prints the clip card.
-- `factory snapshot <vod> <ids>`: saves an undo entry for each id (the app calls it before sending an agent round).
-- `factory finish-review <vod>`: what "Finished" does to the history (section 5); safe to run with no history.
-- Manual edits and agent-round renders publish through a variant of `output.publish()` that keeps the replaced
-  `.mp4` in the history instead of `previous/` while a review session is open.
+- `factory history undo <vod> <id>`: restores the newest history entry (section 5), prints the clip card.
+- `factory history snapshot <vod> [--ids <ids>]`: saves an undo entry for each id, every published clip by default (the
+  app calls it before sending an agent round); `factory history prune <vod>` drops afterwards the entries of clips the
+  round did not change.
+- `factory history finish <vod>`: what "Finished" does to the history (section 5); safe to run with no history.
+- During a change, `output.publish()` keeps the replaced `.mp4` in the clip's open undo entry instead of `previous/`.
 - A JSON form of the clip's rendered words for the Subtitles tab: each word with its start, the text shown, and
   whether it is fixed / censored (by hand or by the agent) / dropped. (A `--json` flag on `factory subs` or a new
   command: builder's call.)

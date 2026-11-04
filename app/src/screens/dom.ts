@@ -49,6 +49,9 @@ export function releaseVideos(root: ParentNode): void {
   }
 }
 
+/** What a failed backend call says, for the screen. */
+export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 /** `[<id>] <request>` per box, then `[note] <note>`: the round format the skill's GUI mode reads. */
 export function roundParts(requests: { id: number; text: string }[], note: string): string {
   const parts = requests.map((r) => `[${r.id}] ${r.text}`);

@@ -2,7 +2,7 @@ import { t } from "../i18n";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, type ClipEdit } from "../api";
 import { PENDING, REFRESH, trimTab } from "./clipedit";
-import { el, player, releaseVideos, roundParts } from "./dom";
+import { el, errorMessage, player, releaseVideos, roundParts } from "./dom";
 
 export type Moment = {
   id: number;
@@ -39,8 +39,6 @@ export function changeRequests(root: ParentNode): ChangeRequest[] {
 export function changeMessage(kept: number[], requests: ChangeRequest[], note: string): string {
   return `Changes: ${roundParts(requests, note)}. Keeping for now: ${kept.length ? kept.join(", ") : "none"}.`;
 }
-
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
   const box = el("input");
@@ -99,7 +97,7 @@ function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
       showTitle();
       return true;
     } catch (e) {
-      error.textContent = message(e);
+      error.textContent = errorMessage(e);
       error.hidden = false;
       return false;
     } finally {

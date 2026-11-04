@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from conftest import moment_dict, recipe_dict
-from factory import config, history, output, render
+from factory import config, history, history_entries, output, render
 from factory.history import HistoryError
 from factory.output import OutputError, load_rendered, publish
 from factory.paths import WorkDir
@@ -99,9 +99,9 @@ def test_publish_after_close_with_new_snapshot_uses_new_entry(wd, tmp_path):
     history.snapshot(wd, 1, "manual")
     _pub(wd, tmp_path, b"v2")
     history.close(wd, 1)
-    assert history.replaced_slot(wd, 1) is None
+    assert history_entries.replaced_slot(wd, 1) is None
     assert history.snapshot(wd, 1, "manual") == 2
-    assert history.replaced_slot(wd, 1) == wd.history_dir / "1" / "2" / "video.mp4"
+    assert history_entries.replaced_slot(wd, 1) == wd.history_dir / "1" / "2" / "video.mp4"
     _pub(wd, tmp_path, b"v3")
     assert (wd.history_dir / "1" / "2" / "video.mp4").read_bytes() == b"v2"
     assert history.steps(wd, 1) == 2
@@ -216,7 +216,7 @@ def test_undo_failure_leaves_files(wd, tmp_path, monkeypatch, no_render):
 
     def locked(src, dst):
         raise OutputError("in use")
-    monkeypatch.setattr(output, "_move_across", locked)
+    monkeypatch.setattr(output, "move_across", locked)
     with pytest.raises(OutputError):
         history.undo(wd, 1)
     assert wd.recipe(1).read_text(encoding="utf-8") == recipe1
@@ -246,7 +246,7 @@ def test_prune_drops_unchanged_agent_entries(wd, tmp_path):
     _write_recipe(wd, 2, _recipe(2, end=7.0))
     assert history.prune(wd) == [2]
     assert history.steps(wd, 1) == 0 and history.steps(wd, 2) == 1
-    assert history.replaced_slot(wd, 2) is None  # closed
+    assert history_entries.replaced_slot(wd, 2) is None  # closed
 
 
 def test_prune_keeps_entries_holding_a_video(wd, tmp_path):
@@ -330,7 +330,7 @@ def test_undo_failed_render_puts_the_clip_and_its_record_back(wd, tmp_path, monk
         history.undo(wd, 1)
     assert load_rendered(wd).clips[1] == record and Path(record.mp4).read_bytes() == b"v2"
     assert wd.recipe(1).read_text(encoding="utf-8") == recipe1
-    assert history.steps(wd, 1) == 1 and history.replaced_slot(wd, 1) is None
+    assert history.steps(wd, 1) == 1 and history_entries.replaced_slot(wd, 1) is None
     assert not (wd.history_dir / "1" / "1" / "video.mp4").exists()
 
 
@@ -340,17 +340,17 @@ def test_finish_puts_back_a_clip_left_by_a_failed_undo(wd, tmp_path, monkeypatch
     _edit_end(wd)
     v2 = _pub(wd, tmp_path, b"v2")
     history.close(wd, 1)
-    real = output._move_across
+    real = output.move_across
 
     def held(src, dst):
         if src.name in ("video.mp4", "undone.mp4"):
             raise OutputError("in use")
         real(src, dst)
-    monkeypatch.setattr(output, "_move_across", held)
+    monkeypatch.setattr(output, "move_across", held)
     with pytest.raises(OutputError):
         history.undo(wd, 1)
     assert not v2.exists()  # only in the entry now
-    monkeypatch.setattr(output, "_move_across", real)
+    monkeypatch.setattr(output, "move_across", real)
     history.finish(wd)
     assert v2.read_bytes() == b"v2" and _current(wd) == v2
     assert [p.read_bytes() for p in _previous(wd)] == [b"v1"]
