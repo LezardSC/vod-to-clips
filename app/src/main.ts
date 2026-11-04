@@ -194,6 +194,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     else progress?.say(text);
   });
   await on<string>("progress", (line) => progress?.line(line));
+  await on<string>("warning", fail);
   await on<Quota>("quota", (q) => (quota.textContent = quotaLine(q)));
   await on<{ moments: Moment[] }>("moments", (payload) => {
     lastMoments = payload.moments;

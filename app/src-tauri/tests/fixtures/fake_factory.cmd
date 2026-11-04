@@ -34,6 +34,10 @@ exit /b 0
 echo {"id":1,"start":1,"end":5.5,"when":"00:00:01"}
 exit /b 0
 :history
+if "%2"=="snapshot" if "%FAKE_FACTORY%"=="snapshot_fail" (
+  echo clip 2: no recipe, nothing to save 1>&2
+  exit /b 2
+)
 if "%2"=="undo" echo {"id":1,"file":"x","title":"t","description":"d","duration":42.5,"undo":1}
 exit /b 0
 :clips

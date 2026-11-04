@@ -201,7 +201,7 @@ def retitle(wd: WorkDir, moment_id: int) -> Path:
     except SchemaError as e:
         raise OutputError(str(e)) from e
     old_mp4 = Path(clip.mp4)
-    if not wd.history_dir.exists():
+    if history.open_entry(wd, moment_id) is None:
         _keep_version(wd.output_dir, old_mp4.stem, old_mp4, keep=shutil.copy2)
     mp4 = _clip_path(wd, moment_id, recipe)
     if mp4 != old_mp4:
