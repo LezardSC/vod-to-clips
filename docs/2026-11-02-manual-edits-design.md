@@ -115,6 +115,8 @@ Every edit goes through the factory (Python): the app never writes the JSON itse
   entry, refused as a whole.
 - **A span outside the moment** (a passage the streamer added, which the skill allows): trimming it leaves the moment's
   window alone, and a trim never moves the window's other edge.
+- **Layout**: a trim keeps the layout. A layout stamped (`layouts/<id>.src.json`) for the old window is stamped for the
+  new one, or `factory layouts` would re-detect it and lose any correction; Undo puts the stamp back.
 - **Preferences**: manual edits are not checked against the VOD's preference rules (the streamer is choosing on
   purpose), like `waived`.
 - **Errors** (validation, render failure, a clip file held open by another program) show on the card in plain words
@@ -123,7 +125,7 @@ Every edit goes through the factory (Python): the app never writes the JSON itse
 ## 5. Undo
 
 - Before **every** change to a clip — manual edit, or an agent round that touches it — the factory saves the clip's
-  state: its recipe, its `subs/<id>.json` (or its absence), its `layouts/<id>.json`, its moment entry in
+  state: its recipe, its `subs/<id>.json` (or its absence), its `layouts/<id>.json` and `<id>.src.json`, its moment entry in
   `moments.json` (`start`, `end`, `speakers`), and which published `.mp4` was current. One entry per change; Undo
   restores the newest entry and pops it.
 - A burst of trim clicks that renders once is **one** entry.

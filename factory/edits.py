@@ -3,6 +3,7 @@
 Nothing is rendered here. Every check runs before the first write, so a refused edit leaves every file as it was.
 """
 
+import json
 from typing import Literal
 
 from pydantic import ValidationError
@@ -78,8 +79,13 @@ def _find_moment(ml: MomentList, moment_id: int) -> Moment:
     return moment
 
 
-def _write_moment(wd: WorkDir, ml: MomentList, new: Moment) -> None:
+def _write_moment(wd: WorkDir, ml: MomentList, new: Moment, old: Moment) -> None:
+    """Save the moved moment. A layout computed for its old window goes on counting for the new one (a trim keeps the
+    layout): `factory layouts` would otherwise re-detect it, losing any correction."""
     write_atomic(wd.moments, _dump(MomentList(vod=ml.vod, moments=[new if m.id == new.id else m for m in ml.moments])))
+    src = wd.layout_src(new.id)
+    if src.exists() and json.loads(src.read_text(encoding="utf-8")) == {"start": old.start, "end": old.end}:
+        write_atomic(src, json.dumps({"start": new.start, "end": new.end}))
 
 
 def _trim(wd: WorkDir, moment_id: int, edit: TrimEdit) -> Next:
@@ -106,7 +112,7 @@ def _trim(wd: WorkDir, moment_id: int, edit: TrimEdit) -> Next:
     except ValidationError as e:
         raise EditError(tr(f"découpe refusée : {_pydantic_message(e)}", f"trim refused: {_pydantic_message(e)}")) from e
     write_atomic(wd.recipe(moment_id), _dump(new_recipe))
-    _write_moment(wd, ml, new_moment)
+    _write_moment(wd, ml, new_moment, moment)
     prune_subs(wd, moment_id)
     return "render"
 
@@ -122,7 +128,7 @@ def trim_moment(wd: WorkDir, moment_id: int, edit: TrimEdit) -> bool:
     start, end = _moved_edges(window, window, edit, vod_duration(wd))
     if (start, end) == (moment.start, moment.end):
         return False
-    _write_moment(wd, ml, _moved_moment(moment, start, end))
+    _write_moment(wd, ml, _moved_moment(moment, start, end), moment)
     return True
 
 

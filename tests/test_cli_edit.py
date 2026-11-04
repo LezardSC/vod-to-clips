@@ -192,3 +192,13 @@ def test_subs_json_loads_a_file_with_a_stale_streamer_mark(published, tmp_path, 
     assert _run(published, tmp_path, "subs", "1", "--json") == 0
     cues = json.loads(capsys.readouterr().out)["cues"]
     assert [c["streamer"] for c in cues] == [False, True, False, False]
+
+
+def test_undo_of_a_trim_puts_the_layout_stamp_back(published, tmp_path, capsys, fake_render):
+    window = json.loads(published.moments.read_text())["moments"][0]
+    stamp = {"start": window["start"], "end": window["end"]}
+    published.layout_src(1).write_text(json.dumps(stamp))
+    assert _run(published, tmp_path, "edit", "1", TRIM) == 0
+    assert json.loads(published.layout_src(1).read_text()) != stamp
+    assert _run(published, tmp_path, "history", "undo", "1") == 0
+    assert json.loads(published.layout_src(1).read_text()) == stamp
