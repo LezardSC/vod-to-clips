@@ -28,6 +28,7 @@ case "$1" in
     exit 0
     ;;
   subs)
+    [ "$FAKE_FACTORY" = "subs_slow" ] && sleep 2
     echo '{"cues":[]}'
     ;;
   edit)
