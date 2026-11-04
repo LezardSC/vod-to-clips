@@ -259,6 +259,15 @@ def test_trim_moment_both_edges_makes_the_media_once(wd, tmp_path, monkeypatch, 
     assert made == [(0.5, 5.5)]
 
 
+def test_trim_moment_only_makes_that_moments_media(wd, tmp_path, monkeypatch, capsys):
+    write(wd, [moment(1, 1, 5, "a"), moment(2, 8, 14, "b")], [layout(1, 0.9), layout(2, 0.9)])
+    made = []
+    monkeypatch.setattr(page, "_preview", lambda vod, s, e, out: (made.append(out.name), out.write_bytes(b"x")))
+    monkeypatch.setattr(page, "still", lambda vod, lay, t, out, layout_prefs=None: out.write_bytes(b"x"))
+    assert run_trim(wd, tmp_path, "1", "--end", "0.5") == 0
+    assert made and all(name.endswith("1.tmp.mp4") for name in made)
+
+
 def test_trim_moment_moves_the_layout_stamp(wd, tmp_path, capsys):
     write(wd, [moment(1, 1, 5, "a")], [layout(1, 0.9)])
     wd.layout_src(1).write_text(json.dumps({"start": 1, "end": 5}))
@@ -284,3 +293,11 @@ def test_trim_moment_failed_media_puts_the_files_back(wd, tmp_path, monkeypatch,
     assert str(error) in capsys.readouterr().err
     assert (wd.moments.read_bytes(), wd.layout_src(1).read_bytes(), preview.read_bytes()) == before  # still the old window
     assert not list(preview.parent.glob(".*"))  # no partial left behind
+
+
+def test_trim_moment_refused_past_the_longest_moment_in_french(wd, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FACTORY_LANG", "fr")
+    write(wd, [moment(1, 1, 5, "a")], [layout(1, 0.9)])
+    monkeypatch.setattr("factory.edits.MAX_MOMENT_SECONDS", 4.2)
+    assert run_trim(wd, tmp_path, "1", "--end", "0.5") == 2
+    assert "trop long" in capsys.readouterr().err

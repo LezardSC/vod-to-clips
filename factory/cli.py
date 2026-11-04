@@ -396,7 +396,7 @@ def _cmd_trim_moment(args, wd: WorkDir) -> int:
     saved = {p: p.read_text(encoding="utf-8") if p.exists() else None for p in (wd.moments, wd.layout_src(args.id))}
     try:
         trim_moment(wd, args.id, TrimEdit(op="trim", start=args.start, end=args.end))
-        moment = next(m for m in page.build_assets(wd)["moments"] if m["id"] == args.id)  # only the changed window is made again
+        moment = page.build_assets(wd, only=args.id)["moments"][0]
     except (EditError, SchemaError) as e:  # refused: nothing was written
         print(str(e), file=sys.stderr)
         return 2
