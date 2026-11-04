@@ -14,7 +14,7 @@ from .media import FfmpegError, frame_sheets
 from .paths import WorkDir, local_path, open_path
 from .prepare import STEPS
 from . import history, output
-from .edits import apply_edit
+from .edits import EditError, apply_edit, trim_moment
 from .output import OutputError
 from .render import RenderError, render_clip
 from .schemas import ClipEditRequest, Layout, MomentList, Recipe, SchemaError, SubtitleEdits, load_json
@@ -101,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("vod")
     s.add_argument("id", type=int)
     s.add_argument("edit", help='a ClipEdit object, e.g. {"op":"trim","edge":"end","delta":0.5}')
+
+    s = sub.add_parser("trim-moment", help="move the start or end of a proposed moment (validation); prints its new data as JSON")
+    s.add_argument("vod")
+    s.add_argument("id", type=int)
+    s.add_argument("edge", choices=["start", "end"])
+    s.add_argument("delta", type=float, help="seconds; positive moves the edge later")
 
     s = sub.add_parser("history", help="the undo history of the published clips")
     s.add_argument("action", choices=["snapshot", "prune", "undo", "finish"])
@@ -382,6 +388,20 @@ def _cmd_edit(args, wd: WorkDir) -> int:
     return 0
 
 
+def _cmd_trim_moment(args, wd: WorkDir) -> int:
+    """Validation-screen trim: only moments.json changes; the moment's preview and still are made again."""
+    if _load_moments(wd) is None:
+        return 2
+    try:
+        trim_moment(wd, args.id, args.edge, args.delta)
+    except (EditError, SchemaError) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    moment = next(m for m in page.build_assets(wd)["moments"] if m["id"] == args.id)  # only the changed window is made again
+    print(json.dumps(moment, ensure_ascii=False))
+    return 0
+
+
 def _cmd_history(args, wd: WorkDir) -> int:
     try:
         if args.action == "snapshot":
@@ -591,7 +611,7 @@ COMMANDS = {"prepare": _cmd_prepare, "layouts": _cmd_layouts, "page": _cmd_page,
             "extract": _cmd_extract, "prefs": _cmd_prefs, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
             "retranscribe": _cmd_retranscribe, "cliptime": _cmd_cliptime, "frames": _cmd_frames,
             "demo-snapshot": _cmd_demo_snapshot, "clips": _cmd_clips, "retire": _cmd_retire,
-            "retitle": _cmd_retitle, "diff": _cmd_diff, "edit": _cmd_edit, "history": _cmd_history, "prune-subs": _cmd_prune_subs}
+            "retitle": _cmd_retitle, "diff": _cmd_diff, "edit": _cmd_edit, "trim-moment": _cmd_trim_moment, "history": _cmd_history, "prune-subs": _cmd_prune_subs}
 
 
 _FORCE_STEPS = {"prepare": STEPS, "layouts": ["layouts"]}

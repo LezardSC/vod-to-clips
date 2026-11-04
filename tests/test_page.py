@@ -209,3 +209,40 @@ def test_stills_follow_the_current_layout_prefs(wd, monkeypatch, tmp_path):
     prefs_file.write_text(json.dumps({"layout": {"cam_side": "top"}}))
     build(wd)
     assert seen[1:] == [LayoutPrefs()]  # a preference change redoes the still
+
+
+def run_trim(wd, tmp_path, *args):
+    return main(["trim-moment", str(wd.vod), *args], work_root=tmp_path / "work")
+
+
+def test_trim_moment_moves_the_edge_and_makes_the_media_again(wd, tmp_path, capsys):
+    write(wd, [moment(1, 1, 5, "a"), moment(2, 8, 14, "b")], [layout(1, 0.9), layout(2, 0.9)])
+    build(wd)
+    root = wd.output_dir / "_validation"
+    kept = (root / "previews" / "2.mp4").stat().st_mtime_ns
+    layout_before = wd.layout(1).read_bytes()
+    capsys.readouterr()
+    assert run_trim(wd, tmp_path, "1", "end", "0.5") == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert (shown["id"], shown["start"], shown["end"]) == (1, 1, 5.5)
+    assert shown["preview"] and shown["still"]
+    saved = {m["id"]: m for m in json.loads(wd.moments.read_text())["moments"]}
+    assert (saved[1]["start"], saved[1]["end"]) == (1, 5.5) and (saved[2]["start"], saved[2]["end"]) == (8, 14)
+    assert (root / "previews" / "2.mp4").stat().st_mtime_ns == kept  # the other moments are not made again
+    assert wd.layout(1).read_bytes() == layout_before  # the layout stays, as when a clip is trimmed
+
+
+def test_trim_moment_refused_writes_nothing(wd, tmp_path, capsys):
+    write(wd, [moment(1, 1, 5, "a")], [layout(1, 0.9)])
+    before = wd.moments.read_bytes()
+    assert run_trim(wd, tmp_path, "1", "start", "3.8") == 2
+    assert "start cannot go that close" in capsys.readouterr().err
+    assert run_trim(wd, tmp_path, "9", "end", "1") == 2
+    assert wd.moments.read_bytes() == before
+
+
+def test_trim_moment_follows_the_speakers(wd, tmp_path):
+    spk = [{"start": 1, "end": 5, "speaker": "streamer"}]
+    write(wd, [{**moment(1, 1, 5, "a"), "speakers": spk}], [layout(1, 0.9)])
+    assert run_trim(wd, tmp_path, "1", "end", "-1") == 0
+    assert json.loads(wd.moments.read_text())["moments"][0]["speakers"][0]["end"] == 4

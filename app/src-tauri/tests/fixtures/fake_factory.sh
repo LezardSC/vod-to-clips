@@ -42,6 +42,9 @@ case "$1" in
     echo "Rendering clip $3…" >&2
     echo '{"id":1,"file":"x","title":"t","description":"d","duration":42.5,"undo":1}'
     ;;
+  trim-moment)
+    echo '{"id":1,"start":1,"end":5.5,"when":"00:00:01"}'
+    ;;
   history)
     [ "$2" = "undo" ] && echo '{"id":1,"file":"x","title":"t","description":"d","duration":42.5,"undo":1}'
     exit 0

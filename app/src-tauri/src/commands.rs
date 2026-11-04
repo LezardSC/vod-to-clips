@@ -153,6 +153,18 @@ pub async fn edit_clip(
     blocking(move || p.edit_clip(id, edit)).await
 }
 
+/// Moves the `start` or `end` of proposed moment `id` by `delta` seconds: its new data (validation screen).
+#[tauri::command]
+pub async fn trim_moment(
+    state: State<'_, AppState>,
+    id: u32,
+    edge: String,
+    delta: f64,
+) -> Result<String, String> {
+    let p = current(&state)?;
+    blocking(move || p.trim_moment(id, edge, delta)).await
+}
+
 /// Undoes the last change to clip `id`: the clip's card.
 #[tauri::command]
 pub async fn undo_clip(state: State<'_, AppState>, id: u32) -> Result<String, String> {

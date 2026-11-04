@@ -83,6 +83,32 @@ def _trim(wd: WorkDir, moment_id: int, edit: TrimEdit) -> Next:
     return "render"
 
 
+def trim_moment(wd: WorkDir, moment_id: int, edge: Literal["start", "end"], delta: float) -> bool:
+    """Move one edge of a proposed moment (validation, nothing rendered yet) in `moments.json`, `speakers` following it.
+
+    Same rules as `_trim`, on the moment's window. Returns whether the window changed; a refused edit writes nothing.
+    """
+    ml = load_json(MomentList, wd.moments)
+    moment = next((m for m in ml.moments if m.id == moment_id), None)
+    if moment is None:
+        raise EditError(tr(f"moment {moment_id} inconnu", f"unknown moment {moment_id}"))
+    value = min(max(getattr(moment, edge) + delta, 0.0), vod_duration(wd))
+    if edge == "start" and value >= moment.end - MIN_KEPT_SECONDS:
+        raise EditError(tr("le début ne peut pas passer si près de la fin du moment", "the start cannot go that close to the end of the moment"))
+    if edge == "end" and value <= moment.start + MIN_KEPT_SECONDS:
+        raise EditError(tr("la fin ne peut pas passer si près du début du moment", "the end cannot go that close to the start of the moment"))
+    if value == getattr(moment, edge):
+        return False
+    new = (value, moment.end) if edge == "start" else (moment.start, value)
+    try:
+        new_moment = Moment.model_validate({**moment.model_dump(), "start": new[0], "end": new[1],
+                                            "speakers": [s.model_dump() for s in _trim_speakers(moment.speakers, (moment.start, moment.end), new)]})
+    except ValidationError as e:
+        raise EditError(tr(f"découpe refusée : {_pydantic_message(e)}", f"trim refused: {_pydantic_message(e)}")) from e
+    write_atomic(wd.moments, _dump(MomentList(vod=ml.vod, moments=[new_moment if m.id == moment_id else m for m in ml.moments])))
+    return True
+
+
 # --- subtitle words -------------------------------------------------------------------------------------------
 
 def _clear(edits: SubtitleEdits, ats: tuple[float, ...]) -> SubtitleEdits:

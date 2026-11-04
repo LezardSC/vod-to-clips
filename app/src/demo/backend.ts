@@ -313,6 +313,17 @@ export function createDemo(opts: {
       clipState.set(id, next);
       return next;
     },
+    trimMoment: async (id, edge, delta) => {
+      await pause();
+      const m = (await loaded())?.moments.find((x) => x.id === id);
+      if (!m) throw `Demo: unknown moment ${id}`;
+      const start = edge === "start" ? m.start + delta : m.start;
+      const end = edge === "end" ? m.end + delta : m.end;
+      if (end - start < 0.5) throw "Demo: trim refused";
+      if (end - start > MAX_CLIP_SECONDS) throw "Demo: trim refused";
+      Object.assign(m, { start, end });
+      return { ...m, preview: rooted(m.preview)!, still: rooted(m.still), debug: rooted(m.debug) };
+    },
     undoClip: async (id) => {
       await pause();
       const clip = clipState.get(id);
