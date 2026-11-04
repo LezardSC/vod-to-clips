@@ -7,7 +7,7 @@ import shutil
 import unicodedata
 from pathlib import Path
 
-from . import history
+from . import history_entries
 from .lang import tr
 from .paths import WorkDir, write_atomic
 from .schemas import ClipFiles, Recipe, RenderedClips, SchemaError, load_json
@@ -23,7 +23,7 @@ def slug(text: str, max_len: int = 40) -> str:
     return s[:max_len].rstrip("-") or "clip"
 
 
-def _read_rendered(wd: WorkDir) -> RenderedClips:
+def read_rendered(wd: WorkDir) -> RenderedClips:
     if wd.rendered.exists():
         try:
             return load_json(RenderedClips, wd.rendered)
@@ -39,16 +39,16 @@ def _read_rendered(wd: WorkDir) -> RenderedClips:
         except SchemaError:
             continue
         i = int(path.stem)
-        mp4 = _clip_path(wd, i, recipe)
+        mp4 = clip_path(wd, i, recipe)
         if mp4.exists():
             # The file name matches the recipe's title, so this recipe (and its subtitle edits) is the rendered one:
             # it is the snapshot the first review round diffs against.
-            rec.clips[i] = ClipFiles(mp4=str(mp4), recipe=recipe.model_dump(), subs=_read_subs(wd, i))
+            rec.clips[i] = ClipFiles(mp4=str(mp4), recipe=recipe.model_dump(), subs=read_subs(wd, i))
     save_rendered(wd, rec)
     return rec
 
 
-def _read_subs(wd: WorkDir, moment_id: int) -> dict | None:
+def read_subs(wd: WorkDir, moment_id: int) -> dict | None:
     path = wd.subs(moment_id)
     if not path.exists():
         return None
@@ -60,7 +60,7 @@ def _read_subs(wd: WorkDir, moment_id: int) -> dict | None:
 
 def load_rendered(wd: WorkDir) -> RenderedClips:
     """The record of published clips; entries whose mp4 is gone are left out (not deleted from the file)."""
-    rec = _read_rendered(wd)
+    rec = read_rendered(wd)
     return RenderedClips(clips={i: c for i, c in rec.clips.items() if Path(c.mp4).exists()})
 
 
@@ -83,7 +83,7 @@ def _move(src: Path, dst: Path) -> None:
                              f"cannot move {src.name}: {e} (close it, e.g. in the app's player, and retry)")) from e
 
 
-def _move_across(src: Path, dst: Path) -> None:
+def move_across(src: Path, dst: Path) -> None:
     """Move a file to a path that does not exist yet, across drives if needed (the work dir and the clips folder can
     sit on different drives, which os.replace cannot cross)."""
     if dst.exists():
@@ -105,7 +105,7 @@ def _delete(path: Path) -> None:
                              f"cannot delete {path.name}: {e} (close it, e.g. in the app's player, and retry)")) from e
 
 
-def _keep_version(out_dir: Path, stem: str, mp4: Path, keep=_move) -> list[Path]:
+def keep_version(out_dir: Path, stem: str, mp4: Path, keep=_move) -> list[Path]:
     """Keep a clip's mp4 in previous/ as <stem>.v<n>.mp4, moved by default; returns the new paths."""
     if not mp4.exists():
         return []
@@ -116,7 +116,7 @@ def _keep_version(out_dir: Path, stem: str, mp4: Path, keep=_move) -> list[Path]
     return [dst]
 
 
-def _clip_path(wd: WorkDir, moment_id: int, recipe: Recipe) -> Path:
+def clip_path(wd: WorkDir, moment_id: int, recipe: Recipe) -> Path:
     """The mp4 a clip of this recipe is published as."""
     return wd.output_dir / f"{moment_id:02d}_{slug(recipe.post_title)}.mp4"
 
@@ -128,7 +128,7 @@ def retire(wd: WorkDir, moment_id: int) -> list[Path]:
     if clip is None:
         return []
     mp4 = Path(clip.mp4)
-    moved = _keep_version(wd.output_dir, mp4.stem, mp4)
+    moved = keep_version(wd.output_dir, mp4.stem, mp4)
     del rec.clips[moment_id]
     save_rendered(wd, rec)
     return moved
@@ -138,16 +138,16 @@ def _set_aside(wd: WorkDir, moment_id: int) -> None:
     """Take the clip's current file out of the way before a new one is published: to previous/ outside a review;
     during one, into the clip's open undo entry, or deleted when that entry already holds the clip from before the
     change (the same change rendered twice)."""
-    if history.open_entry(wd, moment_id) is None:
+    if history_entries.open_entry(wd, moment_id) is None:
         retire(wd, moment_id)
         return
     rec = load_rendered(wd)
     clip = rec.clips.get(moment_id)
     if clip is None:
         return
-    slot = history.replaced_slot(wd, moment_id)
+    slot = history_entries.replaced_slot(wd, moment_id)
     if slot is not None:
-        _move_across(Path(clip.mp4), slot)
+        move_across(Path(clip.mp4), slot)
     else:
         _delete(Path(clip.mp4))
     del rec.clips[moment_id]
@@ -169,7 +169,7 @@ def publish(wd: WorkDir, moment_id: int, video: Path, recipe: Recipe) -> Path:
     clip's undo history)."""
     out_dir = wd.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    mp4 = _clip_path(wd, moment_id, recipe)
+    mp4 = clip_path(wd, moment_id, recipe)
     # Copied next to its final name first (hidden), so the swap below is a rename on one drive and the current clip
     # is gone only for that instant.
     part_mp4 = out_dir / f".{mp4.stem}.partial.mp4"
@@ -178,13 +178,13 @@ def publish(wd: WorkDir, moment_id: int, video: Path, recipe: Recipe) -> Path:
         _set_aside(wd, moment_id)
         # Whatever still sits on the target names was not retired above (another VOD of the same date, or files the
         # record does not know): keep it as a version rather than overwrite it.
-        _keep_version(out_dir, mp4.stem, mp4)
+        keep_version(out_dir, mp4.stem, mp4)
         _move(part_mp4, mp4)
     finally:
         part_mp4.unlink(missing_ok=True)
     video.unlink(missing_ok=True)
-    rec = _read_rendered(wd)
-    rec.clips[moment_id] = ClipFiles(mp4=str(mp4), recipe=recipe.model_dump(), subs=_read_subs(wd, moment_id))
+    rec = read_rendered(wd)
+    rec.clips[moment_id] = ClipFiles(mp4=str(mp4), recipe=recipe.model_dump(), subs=read_subs(wd, moment_id))
     save_rendered(wd, rec)
     return mp4
 
@@ -201,9 +201,9 @@ def retitle(wd: WorkDir, moment_id: int) -> Path:
     except SchemaError as e:
         raise OutputError(str(e)) from e
     old_mp4 = Path(clip.mp4)
-    if history.open_entry(wd, moment_id) is None:
-        _keep_version(wd.output_dir, old_mp4.stem, old_mp4, keep=shutil.copy2)
-    mp4 = _clip_path(wd, moment_id, recipe)
+    if history_entries.open_entry(wd, moment_id) is None:
+        keep_version(wd.output_dir, old_mp4.stem, old_mp4, keep=shutil.copy2)
+    mp4 = clip_path(wd, moment_id, recipe)
     if mp4 != old_mp4:
         if mp4.exists():
             raise OutputError(tr(f"{mp4.name} existe déjà", f"{mp4.name} already exists"))
@@ -212,7 +212,7 @@ def retitle(wd: WorkDir, moment_id: int) -> Path:
     # change still shows in `diff` and still needs a render.
     snapshot = None if clip.recipe is None else {**clip.recipe, "post_title": recipe.post_title,
                                                  "post_description": recipe.post_description}
-    rec = _read_rendered(wd)
+    rec = read_rendered(wd)
     rec.clips[moment_id] = clip.model_copy(update={"mp4": str(mp4), "recipe": snapshot})
     save_rendered(wd, rec)
     return mp4

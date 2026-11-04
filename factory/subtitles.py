@@ -171,6 +171,16 @@ class Cue:
     streamer: bool  # edited by hand (any of `ats` is in `edits.streamer`)
 
 
+@dataclass
+class _CueDraft:
+    """A cue being built: its text keeps its leading space, which gluing the next word reads."""
+    ats: list[float]
+    text: str
+    whisper: str
+    state: CueState
+    streamer: bool
+
+
 def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: str) -> list[Cue]:
     """The cues of `glue_elisions(apply_edits(words, ...))` in the same order, plus the dropped words."""
     def find(at: float) -> int:
@@ -191,28 +201,27 @@ def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: s
         # The hand-edit marker is advisory: a mark whose word is no longer shown (trimmed away) is ignored.
         marked = {i for i in (word_at(words, at) for at in edits.streamer) if i is not None}
 
-    # Each entry is [ats, text, whisper, state, streamer, dropped]; texts keep their leading space for gluing.
-    entries: list[list] = []
-    last: list | None = None  # the last kept entry: a dropped word never takes part in gluing
+    drafts: list[_CueDraft] = []
+    last: _CueDraft | None = None  # the last kept cue: a dropped word never takes part in gluing
     for i, w in enumerate(words):
         if i in dropped:
-            entries.append([[w.start], w.word, w.word, "dropped", i in marked, True])
+            drafts.append(_CueDraft([w.start], w.word, w.word, "dropped", i in marked))
             continue
         text, state = fixes.get(i, w.word), "fixed" if i in fixes else "plain"
         if i in censored:
             text, state = censor_word(text), "censored"
         elif _sensitive(text, language):
             text, state = censor_word(text), "auto"
-        if last is not None and _glues(last[1], text):
-            last[0].append(w.start)
-            last[1] = _glue(last[1], text)
-            last[2] = _glue(last[2], w.word)
-            last[3] = max(last[3], state, key=_STATE_RANK.__getitem__)
-            last[4] = last[4] or i in marked
+        if last is not None and _glues(last.text, text):
+            last.ats.append(w.start)
+            last.text = _glue(last.text, text)
+            last.whisper = _glue(last.whisper, w.word)
+            last.state = max(last.state, state, key=_STATE_RANK.__getitem__)
+            last.streamer = last.streamer or i in marked
         else:
-            last = [[w.start], text, w.word, state, i in marked, False]
-            entries.append(last)
-    return [Cue(tuple(e[0]), e[1].strip(), e[2].strip(), e[3], e[4]) for e in entries]
+            last = _CueDraft([w.start], text, w.word, state, i in marked)
+            drafts.append(last)
+    return [Cue(tuple(d.ats), d.text.strip(), d.whisper.strip(), d.state, d.streamer) for d in drafts]
 
 
 def speakers_for(wd, speakers: list[SpeakerSpan]) -> list[SpeakerSpan]:

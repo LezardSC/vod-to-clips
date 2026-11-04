@@ -1,6 +1,6 @@
 import { api, type Clip, type ClipEdit, type Cue, type WordAction } from "../api";
 import { type Key, t } from "../i18n";
-import { el } from "./dom";
+import { el, errorMessage } from "./dom";
 
 /** Applies one manual edit to the card's clip: resolves `true` once the clip is rendered again, `false` on an error
  * (the card shows it). */
@@ -204,7 +204,7 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
         if (load !== loads) return;
         loading = false;
         stale = true;
-        failed.textContent = e instanceof Error ? e.message : String(e);
+        failed.textContent = errorMessage(e);
         failed.hidden = false;
         sync();
       },
