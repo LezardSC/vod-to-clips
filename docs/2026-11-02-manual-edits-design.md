@@ -151,8 +151,8 @@ Every edit goes through the factory (Python): the app never writes the JSON itse
 - The skill's review mode (step 8) already says a round is applied from the files alone and each named clip's recipe
   is read before changing anything. Make it explicit: **the files on disk are the truth; earlier turns of the
   conversation may be stale** (manual edits and undos happen between rounds without Claude).
-- The app adds one line to the next `Clip changes:` message when clips were edited by hand or undone since the last
-  round, e.g. `Edited by hand since the last round: 3, 5.`, so the skill re-reads them. Wording is the builder's.
+- The app adds one line to the next message (`Clip changes:`, `Changes:` or `keep`) when clips or moments were edited
+  by hand or undone since the last round, e.g. `Edited by hand since the last round: 3, 5.`, so the skill re-reads them (and tells `clip-editor` to keep the bounds of a hand-trimmed moment). Wording is the builder's.
 - `subtitle-checker` and `clip-editor` must keep manual subtitle fixes and censoring: `subs/<id>.json` marks the
   entries the streamer made (e.g. a `manual` flag per fix, censor and drop, or a separate list), and the agents'
   prompts say never to change or remove them. The renderer ignores the marker. Words the streamer *cleared* by hand
@@ -183,7 +183,7 @@ New `factory` subcommands (machine-read output, English, JSON), called by the Ru
   (nothing rendered yet). Same rules as the clip Trim (clamped to the VOD, 0.5 s minimum, 180 s maximum, `speakers` and
   the layout stamp as in section 4) but it only rewrites `moments.json`. Makes that moment's preview and still again
   and prints its data (the `factory moments` shape); if they cannot be made, the files go back. No undo: a moment is
-  not a published clip.
+  not a published clip. The next round's message names the moment (section 6).
 
 Tauri commands mirroring these (`clip_words`, `edit_clip`, `trim_moment`, `undo_clip`), each refused while an agent round runs. A
 manual render is per clip; two clips can be edited one after the other while one renders — whether they render in
