@@ -145,7 +145,7 @@ def test_censor_and_uncensor(wd):
 def test_censor_merged_cue_uses_a_fix_and_uncensor_removes_it(wd):
     merged(wd, " aujourd", "'hui")
     apply_edit(wd, 1, word(2.0, "censor"))
-    assert subs(wd)["fixes"] == [{"at": 2.0, "text": "a******'hui"}] and subs(wd)["drop"] == [2.2]
+    assert subs(wd)["fixes"] == [{"at": 2.0, "text": "a******'h**"}] and subs(wd)["drop"] == [2.2]
     apply_edit(wd, 1, word(2.0, "uncensor"))
     assert subs(wd)["fixes"] == [] and subs(wd)["drop"] == []
 
@@ -257,3 +257,13 @@ def test_trim_both_edges_refused_as_a_whole(wd):
     with pytest.raises(EditError):
         apply_edit(wd, 1, TrimEdit(op="trim", start=4, end=-4))
     assert wd.recipe(1).read_bytes() == before
+
+
+def test_censor_elided_word_stars_it(wd):
+    wd.transcript.write_text(json.dumps({"model": "fake", "device": "cpu", "segments": [
+        {"start": 2.0, "end": 3.0, "text": "l'idiot", "words": [
+            {"start": 2.0, "end": 2.1, "word": " l'", "prob": 0.9},
+            {"start": 2.2, "end": 2.4, "word": "idiot", "prob": 0.9}]}]}))
+    write_recipe(wd)
+    apply_edit(wd, 1, word(2.0, "censor"))
+    assert subs(wd)["fixes"] == [{"at": 2.0, "text": "l'i****"}]
