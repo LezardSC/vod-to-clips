@@ -93,6 +93,8 @@ def test_clip_editor_reads_the_preferences():
 def test_subtitle_checker_keeps_streamer_entries():
     text = (AGENTS / "subtitle-checker.md").read_text(encoding="utf-8")
     assert "`streamer`" in text and "never add, change or remove" in text
+    output = text.split("## Output")[1]
+    assert "only when the file holds no `streamer` list" in output  # a bare file would wipe the hand edits
 
 
 def test_clip_editor_revision_keeps_hand_edits():

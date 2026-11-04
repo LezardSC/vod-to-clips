@@ -55,7 +55,7 @@ Flag: "rape"…, "kys" / "kill yourself", "pedo"…, porn terms, slurs (racist, 
 
 ## Output
 
-For each id write `<WD>/subs/<id>.json` (write `{"moment_id": <id>}` when nothing needs changing):
+For each id write `<WD>/subs/<id>.json`. Start from the entries already at `streamer` times and the `streamer` list, which always stay in the file. Write a bare `{"moment_id": <id>}` when nothing needs changing, only when the file holds no `streamer` list:
 
 ```json
 {"moment_id": 7,
