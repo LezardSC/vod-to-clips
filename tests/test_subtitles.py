@@ -74,6 +74,12 @@ def test_censor_word_stars_an_elided_word():
     assert censor_word(" aujourd'hui,") == " a******'h**,"
 
 
+def test_edit_points_at_the_nearest_word_within_the_tolerance():
+    words = [Word(10.0, 10.02, " j", 1.0), Word(10.02, 10.3, "'ai", 1.0)]
+    edits = SubtitleEdits(moment_id=1, fixes=[SubFix(at=10.0, text="j'avais")], drop=[10.02])
+    assert [w.word.strip() for w in apply_edits(words, edits, language="fr")] == ["j'avais"]
+
+
 def test_edits_fix_and_censor_words(tmp_path):
     edits = SubtitleEdits(moment_id=1, fixes=[SubFix(at=2, text="bonjour")], censor=[3])
     ws = apply_edits(words_at([1, 2, 3]), edits, language="fr")
