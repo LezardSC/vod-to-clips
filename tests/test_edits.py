@@ -278,6 +278,32 @@ def test_trim_one_edge_leaves_the_moments_other_edge(wd):
     assert moment(wd)["speakers"] == [{"start": 1, "end": 2, "speaker": "content"}]
 
 
+def shown_cues(wd):
+    return subtitle_cues(clip_words(wd, [Span(start=1, end=9)]), SubtitleEdits(**subs(wd)), language="en")
+
+
+def close_tokens(wd):
+    """Two tokens of one word, closer than the matching tolerance."""
+    wd.transcript.write_text(json.dumps({"model": "fake", "device": "cpu", "segments": [
+        {"start": 2.0, "end": 3.0, "text": "j'ai", "words": [
+            {"start": 2.0, "end": 2.02, "word": " j", "prob": 0.9},
+            {"start": 2.02, "end": 2.4, "word": "'ai", "prob": 0.9}]}]}))
+    write_recipe(wd)
+
+
+def test_fix_on_tokens_closer_than_the_tolerance_shows_the_fix(wd):
+    close_tokens(wd)
+    apply_edit(wd, 1, word(2.0, "fix", "j'avais"))
+    assert "j'avais" in [c.text for c in shown_cues(wd) if c.state != "dropped"]
+
+
+def test_drop_on_tokens_closer_than_the_tolerance_removes_both(wd):
+    close_tokens(wd)
+    apply_edit(wd, 1, word(2.0, "drop"))
+    assert sorted(subs(wd)["drop"]) == [2.0, 2.02]
+    assert [c.state for c in shown_cues(wd)] == ["dropped", "dropped"]
+
+
 def test_censor_elided_word_stars_it(wd):
     wd.transcript.write_text(json.dumps({"model": "fake", "device": "cpu", "segments": [
         {"start": 2.0, "end": 3.0, "text": "l'idiot", "words": [

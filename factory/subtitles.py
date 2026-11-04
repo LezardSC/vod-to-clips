@@ -114,6 +114,12 @@ def censor_word(text: str) -> str:
     return re.sub(r"\w+", lambda m: m[0][0] + "*" * (len(m[0]) - 1), text)
 
 
+def word_at(words: list[Word], at: float) -> int | None:
+    """The index of the word starting nearest `at`, within MATCH_TOL (tokens of a word can start closer than that)."""
+    i = min(range(len(words)), key=lambda n: abs(words[n].start - at), default=None)
+    return i if i is not None and abs(words[i].start - at) <= MATCH_TOL else None
+
+
 @lru_cache(maxsize=None)
 def _censor_re(language: str) -> re.Pattern:
     return re.compile("|".join(f"(?:{p})" for p in config.CENSOR_PATTERNS[language]))
@@ -128,10 +134,10 @@ def apply_edits(words: list[Word], edits: SubtitleEdits | None, *, language: str
     out = list(words)
 
     def find(at: float) -> int:
-        for i, w in enumerate(out):
-            if abs(w.start - at) <= MATCH_TOL:
-                return i
-        raise ValueError(tr(f"aucun mot ne commence à {at:.2f} s", f"no word starts at {at:.2f} s"))
+        i = word_at(out, at)
+        if i is None:
+            raise ValueError(tr(f"aucun mot ne commence à {at:.2f} s", f"no word starts at {at:.2f} s"))
+        return i
 
     if edits:
         for f in edits.fixes:
@@ -167,11 +173,8 @@ class Cue:
 
 def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: str) -> list[Cue]:
     """The cues of `glue_elisions(apply_edits(words, ...))` in the same order, plus the dropped words."""
-    def lookup(at: float) -> int | None:
-        return next((i for i, w in enumerate(words) if abs(w.start - at) <= MATCH_TOL), None)
-
     def find(at: float) -> int:
-        i = lookup(at)
+        i = word_at(words, at)
         if i is None:
             raise ValueError(tr(f"aucun mot ne commence à {at:.2f} s", f"no word starts at {at:.2f} s"))
         return i
@@ -186,7 +189,7 @@ def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: s
         censored = {find(at) for at in edits.censor}
         dropped = {find(at) for at in edits.drop}
         # The hand-edit marker is advisory: a mark whose word is no longer shown (trimmed away) is ignored.
-        marked = {i for i in map(lookup, edits.streamer) if i is not None}
+        marked = {i for i in (word_at(words, at) for at in edits.streamer) if i is not None}
 
     # Each entry is [ats, text, whisper, state, streamer, dropped]; texts keep their leading space for gluing.
     entries: list[list] = []
