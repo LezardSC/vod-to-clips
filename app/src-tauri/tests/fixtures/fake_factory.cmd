@@ -17,6 +17,7 @@ if "%1"=="history" goto history
 rem retire and anything else: nothing to do.
 exit /b 0
 :subs
+if "%FAKE_FACTORY%"=="subs_slow" ping -n 3 127.0.0.1 >nul
 echo {"cues":[]}
 exit /b 0
 :edit

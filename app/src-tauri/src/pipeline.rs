@@ -348,7 +348,9 @@ impl Pipeline {
 
     /// The words of clip `id` (`factory subs <vod> <id> --json`).
     pub fn clip_words(&self, id: u32) -> Result<String, String> {
-        self.manual(|vod| vec!["subs".into(), vod, id.to_string(), "--json".into()])
+        self.queued(false, |vod| {
+            vec!["subs".into(), vod, id.to_string(), "--json".into()]
+        })
     }
 
     /// Applies a manual edit to clip `id` and returns its new card (`factory edit`).
@@ -411,16 +413,27 @@ impl Pipeline {
     /// step runs, queued behind the other manual commands, not killed by `cancel`, silent.
     /// Its stdout, or the end of its stderr.
     fn manual(&self, args: impl FnOnce(String) -> Vec<String>) -> Result<String, String> {
+        self.queued(true, args)
+    }
+
+    /// `changes`: the command changes the VOD's files, so no step starts until it ends (a mere read holds up nothing).
+    fn queued(
+        &self,
+        changes: bool,
+        args: impl FnOnce(String) -> Vec<String>,
+    ) -> Result<String, String> {
         let vod = {
             let mut st = self.inner.lock();
             if st.busy {
                 return Err(busy().into());
             }
             let vod = st.job.as_ref().ok_or(no_conversation())?.vod.clone();
-            st.manual += 1;
+            if changes {
+                st.manual += 1;
+            }
             vod
         };
-        let _running = ManualRun(&self.inner);
+        let _running = changes.then(|| ManualRun(&self.inner));
         let _turn = self
             .inner
             .edit_lock
@@ -2399,6 +2412,30 @@ mod tests {
             assert!(edit.join().unwrap().is_ok());
         });
         assert_eq!(p.inner.lock().manual, 0);
+    }
+
+    #[test]
+    fn send_not_refused_while_the_words_load() {
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let mut env = Env::new(&[
+            ("FAKE_FACTORY", "subs_slow"),
+            ("FAKE_FIXTURE", turn1.as_str()),
+        ]);
+        let (p, rx) = reviewing(&mut env);
+        std::thread::scope(|s| {
+            let words = s.spawn(|| p.clip_words(1));
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !factory_calls(&env).iter().any(|c| c.starts_with("subs")) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the words never started"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            p.send_message("Clip changes: [1] a.".into()).unwrap();
+            assert!(words.join().unwrap().is_ok());
+        });
+        until_rest(&rx);
     }
 
     #[test]
