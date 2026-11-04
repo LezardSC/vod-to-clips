@@ -39,6 +39,16 @@ function load(video: HTMLVideoElement, src: string): void {
       .catch(() => (video.src = src));
 }
 
+/** Frees the files: a video the WebView still holds open cannot be overwritten by the next render. */
+export function releaseVideos(root: ParentNode): void {
+  for (const video of root.querySelectorAll("video")) {
+    video.pause();
+    if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
+    video.removeAttribute("src");
+    video.load();
+  }
+}
+
 /** `[<id>] <request>` per box, then `[note] <note>`: the round format the skill's GUI mode reads. */
 export function roundParts(requests: { id: number; text: string }[], note: string): string {
   const parts = requests.map((r) => `[${r.id}] ${r.text}`);

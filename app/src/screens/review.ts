@@ -2,22 +2,12 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, type Clip, type ClipEdit } from "../api";
 import { type Key, t } from "../i18n";
 import { PENDING, REFRESH, SHOWN, seconds, subtitlesTab, textTab, trimTab } from "./clipedit";
-import { el, player, roundParts } from "./dom";
+import { el, player, releaseVideos, roundParts } from "./dom";
 import { type ChangeRequest, changeRequests } from "./validate";
 
 /** One message for the whole review round; the skill's review mode applies it. */
 export function clipChangeMessage(requests: ChangeRequest[], note: string): string {
   return `Clip changes: ${roundParts(requests, note)}.`;
-}
-
-/** Frees the files: a video the WebView still holds open cannot be overwritten by the next render. */
-export function releaseVideos(root: ParentNode): void {
-  for (const video of root.querySelectorAll("video")) {
-    video.pause();
-    if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
-    video.removeAttribute("src");
-    video.load();
-  }
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));

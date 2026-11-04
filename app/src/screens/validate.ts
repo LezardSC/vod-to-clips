@@ -2,7 +2,7 @@ import { t } from "../i18n";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, type ClipEdit } from "../api";
 import { PENDING, REFRESH, trimTab } from "./clipedit";
-import { el, player, roundParts } from "./dom";
+import { el, player, releaseVideos, roundParts } from "./dom";
 
 export type Moment = {
   id: number;
@@ -91,14 +91,11 @@ function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
     status.hidden = false;
     trim.dispatchEvent(new Event(REFRESH));
     article.dispatchEvent(new Event(PENDING, { bubbles: true }));
+    releaseVideos(article); // its file is made again
     try {
       Object.assign(m, await api.trimMoment(m.id, edit.start, edit.end));
       length.duration = m.end - m.start;
-      const fresh = `?v=${Date.now()}`;
-      const next = player(convertFileSrc(m.preview) + fresh);
-      video.replaceWith(next);
-      video = next;
-      if (still && m.still) still.src = convertFileSrc(m.still) + fresh;
+      if (still && m.still) still.src = convertFileSrc(m.still) + `?v=${Date.now()}`;
       showTitle();
       return true;
     } catch (e) {
@@ -106,6 +103,9 @@ function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
       error.hidden = false;
       return false;
     } finally {
+      const next = player(convertFileSrc(m.preview) + `?v=${Date.now()}`);
+      video.replaceWith(next);
+      video = next;
       article.classList.remove("locked");
       status.hidden = true;
       trim.dispatchEvent(new Event(REFRESH));
