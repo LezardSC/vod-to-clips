@@ -83,17 +83,25 @@ def test_trim_adjusts_speakers(wd):
     spk = [{"start": 1, "end": 5, "speaker": "streamer"}, {"start": 5, "end": 9, "speaker": "content"}]
     set_moment(wd, start=1.0, end=9.0, speakers=spk)
     apply_edit(wd, 1, TrimEdit(op="trim", end=-2))
-    assert [(s["start"], s["end"]) for s in moment(wd)["speakers"]] == [(1, 5), (5, 7)]
+    assert [(s["start"], s["end"]) for s in moment(wd)["speakers"]] == [(1, 5), (5, 9)]  # kept: shrinking is reversible
     apply_edit(wd, 1, TrimEdit(op="trim", end=3))
     assert moment(wd)["speakers"][-1]["end"] == 10
 
 
-def test_trim_drops_speaker_span_outside(wd):
+def test_trim_there_and_back_keeps_the_speaker_labels(wd):
     write_recipe(wd)
     spk = [{"start": 1, "end": 5, "speaker": "streamer"}, {"start": 5, "end": 9, "speaker": "content"}]
     set_moment(wd, start=1.0, end=9.0, speakers=spk)
     apply_edit(wd, 1, TrimEdit(op="trim", end=-5))
-    assert [(s["start"], s["end"]) for s in moment(wd)["speakers"]] == [(1, 4)]
+    apply_edit(wd, 1, TrimEdit(op="trim", end=5))
+    assert moment(wd)["speakers"] == spk
+
+
+def test_trim_longer_extends_the_last_speaker_span(wd):
+    write_recipe(wd)
+    set_moment(wd, start=1.0, end=9.0, speakers=[{"start": 1, "end": 9, "speaker": "content"}])
+    apply_edit(wd, 1, TrimEdit(op="trim", start=-0.5, end=0.5))
+    assert moment(wd)["speakers"] == [{"start": 0.5, "end": 9.5, "speaker": "content"}]
 
 
 def test_trim_prunes_subtitle_edits(wd):

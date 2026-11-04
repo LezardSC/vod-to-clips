@@ -29,24 +29,24 @@ def _pydantic_message(e: ValidationError) -> str:
     return "; ".join(err["msg"].removeprefix("Value error, ") for err in e.errors())
 
 
-def _near(a: float, b: float) -> bool:
-    return abs(a - b) <= MATCH_TOL
-
-
 def _dump(model) -> str:
     return model.model_dump_json(indent=2)
 
 
 # --- trim -----------------------------------------------------------------------------------------------------
 
-def _trim_speakers(speakers: list[SpeakerSpan], old: tuple[float, float], new: tuple[float, float]) -> list[SpeakerSpan]:
-    out: list[SpeakerSpan] = []
-    for s in speakers:
-        start = new[0] if _near(s.start, old[0]) else s.start  # a span that touched a bound follows it
-        end = new[1] if _near(s.end, old[1]) else s.end
-        start, end = max(start, new[0]), min(end, new[1])
-        if end > start:
-            out.append(SpeakerSpan(start=start, end=end, speaker=s.speaker))
+def _follow_speakers(speakers: list[SpeakerSpan], old: tuple[float, float], new: tuple[float, float]) -> list[SpeakerSpan]:
+    """The labels when the window goes from `old` to `new`. A label is only read by time, so shrinking keeps them all
+    (going back restores the clip as it was); growing extends the label that touched the bound."""
+    out = [s.model_copy() for s in speakers]
+    if out and new[0] < old[0]:
+        first = min(out, key=lambda s: s.start)
+        if first.start <= old[0] + MATCH_TOL:
+            first.start = min(first.start, new[0])
+    if out and new[1] > old[1]:
+        last = max(out, key=lambda s: s.end)
+        if last.end >= old[1] - MATCH_TOL:
+            last.end = max(last.end, new[1])
     return out
 
 
@@ -64,7 +64,7 @@ def _moved_edges(first: Span, last: Span, edit: TrimEdit, length: float) -> tupl
 
 
 def _moved_moment(moment: Moment, start: float, end: float) -> Moment:
-    speakers = _trim_speakers(moment.speakers, (moment.start, moment.end), (start, end))
+    speakers = _follow_speakers(moment.speakers, (moment.start, moment.end), (start, end))
     try:
         return Moment.model_validate({**moment.model_dump(), "start": start, "end": end,
                                       "speakers": [s.model_dump() for s in speakers]})
