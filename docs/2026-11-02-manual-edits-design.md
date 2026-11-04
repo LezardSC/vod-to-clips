@@ -115,6 +115,8 @@ Every edit goes through the factory (Python): the app never writes the JSON itse
   entry, refused as a whole.
 - **A span outside the moment** (a passage the streamer added, which the skill allows): trimming it leaves the moment's
   window alone, and a trim never moves the window's other edge.
+- **Speakers**: labels are read by time, so a shrinking window keeps them all and going back restores the clip; a
+  growing window extends the label that touched the bound.
 - **Layout**: a trim keeps the layout. A layout stamped (`layouts/<id>.src.json`) for the old window is stamped for the
   new one, or `factory layouts` would re-detect it and lose any correction; Undo puts the stamp back.
 - **Preferences**: manual edits are not checked against the VOD's preference rules (the streamer is choosing on

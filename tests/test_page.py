@@ -246,7 +246,8 @@ def test_trim_moment_follows_the_speakers(wd, tmp_path):
     spk = [{"start": 1, "end": 5, "speaker": "streamer"}]
     write(wd, [{**moment(1, 1, 5, "a"), "speakers": spk}], [layout(1, 0.9)])
     assert run_trim(wd, tmp_path, "1", "--end", "-1") == 0
-    assert json.loads(wd.moments.read_text())["moments"][0]["speakers"][0]["end"] == 4
+    assert run_trim(wd, tmp_path, "1", "--end", "1.5") == 0
+    assert json.loads(wd.moments.read_text())["moments"][0]["speakers"] == [{"start": 1, "end": 5.5, "speaker": "streamer"}]
 
 
 def test_trim_moment_both_edges_makes_the_media_once(wd, tmp_path, monkeypatch, capsys):
