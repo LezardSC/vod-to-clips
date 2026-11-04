@@ -90,3 +90,9 @@ def test_skill_review_reads_files_after_manual_edits():
     step8 = SKILL.split("## 8. Review finished clips")[1]
     assert "Edited by hand since the last round" in step8
     assert "factory edit" in step8 and "`streamer`" in step8
+
+
+def test_hand_trimmed_moments_are_reread_in_the_validation_rounds():
+    step5 = SKILL.split("## 5.")[1].split("## 6.")[0]
+    assert "Edited by hand since the last round" in step5
+    assert "moments.json" in step5.split("Edited by hand since the last round")[1]

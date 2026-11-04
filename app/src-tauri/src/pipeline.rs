@@ -244,7 +244,7 @@ struct State {
     lang: Lang,
     /// Manual commands (edit, undo, finish…) running or waiting their turn: no step starts meanwhile.
     manual: u32,
-    /// Clips edited or undone by hand since the last agent round, for the next round's message.
+    /// Clips and moments edited or undone by hand since the last agent round, for the next round's message.
     hand_edited: BTreeSet<u32>,
 }
 
@@ -361,7 +361,7 @@ impl Pipeline {
     /// Moves the start and end of proposed moment `id` (validation, nothing rendered yet) and returns its new data
     /// with its new preview and still (`factory trim-moment`).
     pub fn trim_moment(&self, id: u32, start: f64, end: f64) -> Result<String, String> {
-        self.manual(|vod| {
+        let moment = self.manual(|vod| {
             vec![
                 "trim-moment".into(),
                 vod,
@@ -371,7 +371,9 @@ impl Pipeline {
                 "--end".into(),
                 end.to_string(),
             ]
-        })
+        })?;
+        self.inner.lock().hand_edited.insert(id);
+        Ok(moment)
     }
 
     /// Undoes the last change to clip `id` and returns its card (`factory history undo`).
@@ -504,12 +506,12 @@ impl Pipeline {
                     return Ok(Outcome::rest(Phase::Idle));
                 }
             }
+            let edited = std::mem::take(&mut inner.lock().hand_edited);
+            text.push_str(&hand_edited_note(&edited));
             let Some(vod) = review else {
                 return inner.round(text, session, start);
             };
             // A review round: every clip gets an undo entry, kept only for the clips it changed.
-            let edited = std::mem::take(&mut inner.lock().hand_edited);
-            text.push_str(&hand_edited_note(&edited));
             inner.history_quietly("snapshot", &vod);
             let outcome = inner.round(text, session, start);
             inner.history_quietly("prune", &vod);
@@ -2344,7 +2346,7 @@ mod tests {
             factory_calls(&env).last().unwrap(),
             &format!("trim-moment {} 1 --start -0.5 --end 0.5", vod())
         );
-        assert!(p.inner.lock().hand_edited.is_empty());
+        assert!(p.inner.lock().hand_edited.contains(&1));
         assert_eq!(p.inner.lock().manual, 0);
     }
 
@@ -2397,6 +2399,23 @@ mod tests {
             assert!(edit.join().unwrap().is_ok());
         });
         assert_eq!(p.inner.lock().manual, 0);
+    }
+
+    #[test]
+    fn hand_trimmed_moments_are_named_in_the_validation_round() {
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let mut env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
+        let (p, rx) = reviewing(&mut env);
+        p.inner.lock().job.as_mut().unwrap().clips_shown = false;
+        p.trim_moment(2, 0.0, 0.5).unwrap();
+        p.send_message("Changes: [1] a. Keeping for now: 1.".into())
+            .unwrap();
+        until_rest(&rx);
+        assert_eq!(
+            env.claude_calls().last().unwrap(),
+            "Changes: [1] a. Keeping for now: 1. Edited by hand since the last round: 2.|sess-1"
+        );
+        assert!(p.inner.lock().hand_edited.is_empty());
     }
 
     #[test]
