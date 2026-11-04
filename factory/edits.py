@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import ValidationError
 
 from .checks import vod_duration
+from .config import MAX_CLIP_SECONDS, MAX_MOMENT_SECONDS
 from .lang import tr
 from .paths import WorkDir, write_atomic
 from .revision import prune_subs
@@ -64,6 +65,9 @@ def _moved_edges(first: Span, last: Span, edit: TrimEdit, length: float) -> tupl
 
 
 def _moved_moment(moment: Moment, start: float, end: float) -> Moment:
+    if end - start > MAX_MOMENT_SECONDS:
+        raise EditError(tr(f"moment trop long : {end - start:.1f} s, {MAX_MOMENT_SECONDS:.0f} s au maximum",
+                           f"moment too long: {end - start:.1f} s, {MAX_MOMENT_SECONDS:.0f} s at most"))
     speakers = _follow_speakers(moment.speakers, (moment.start, moment.end), (start, end))
     try:
         return Moment.model_validate({**moment.model_dump(), "start": start, "end": end,
@@ -101,6 +105,11 @@ def _trim(wd: WorkDir, moment_id: int, edit: TrimEdit) -> Next:
         return "none"
     moved_start, moved_end = start != first.start, end != last.end
     first.start, last.end = start, end
+    total = sum(s.end - s.start for s in spans)
+    if total > MAX_CLIP_SECONDS:
+        raise EditError(tr(f"clip trop long : {total:.1f} s, {MAX_CLIP_SECONDS:.0f} s au maximum",
+                           f"clip too long: {total:.1f} s, {MAX_CLIP_SECONDS:.0f} s at most"))
+
     # A span may lie outside the moment's window (a passage the streamer had added): the window does not follow it.
     def in_window(s: Span) -> bool:
         return s.start < moment.end and s.end > moment.start

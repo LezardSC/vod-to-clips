@@ -105,21 +105,23 @@ def _card(m: dict) -> str:
 </section>"""
 
 
-def collect(wd: WorkDir, progress: Callable[[int, int], None] | None = None) -> tuple[float | None, list[dict]]:
+def collect(wd: WorkDir, progress: Callable[[int, int], None] | None = None,
+            only: int | None = None) -> tuple[float | None, list[dict]]:
     """Make the previews and stills under <output_dir>/_validation; one dict per moment, file fields as Paths.
 
-    `progress(index, total)` is called (1-based) before each moment's files are made.
+    `progress(index, total)` is called (1-based) before each moment's files are made. `only`: just that moment.
     """
     ml = load_json(MomentList, wd.moments)
+    moments = [m for m in ml.moments if only is None or m.id == only]
     root = wd.output_dir / "_validation"
     (root / "previews").mkdir(parents=True, exist_ok=True)
     (root / "stills").mkdir(exist_ok=True)
     offset = _twitch_offset(wd)
     items = []
     layout_prefs = prefs.current().layout
-    for n, m in enumerate(ml.moments, 1):
+    for n, m in enumerate(moments, 1):
         if progress:
-            progress(n, len(ml.moments))
+            progress(n, len(moments))
         lay_path = wd.layout(m.id)
         lay = load_json(Layout, lay_path) if lay_path.exists() else None
         window = {"start": m.start, "end": m.end}
@@ -173,13 +175,15 @@ class MomentsPayload(TypedDict):
 FILE_FIELDS = ("preview", "still", "debug")
 
 
-def build_assets(wd: WorkDir, progress: Callable[[int, int], None] | None = None) -> MomentsPayload:
+def build_assets(wd: WorkDir, progress: Callable[[int, int], None] | None = None,
+                 only: int | None = None) -> MomentsPayload:
     """Everything the validation page shows, as JSON-ready data.
 
     The three file fields (preview, still, debug) are absolute native paths (`native_path`); `vod` is the
-    path as given to the CLI, not converted. `progress(index, total)` reports each moment being made.
+    path as given to the CLI, not converted. `progress(index, total)` reports each moment being made. `only`: just
+    that moment.
     """
-    offset, items = collect(wd, progress)
+    offset, items = collect(wd, progress, only)
     moments = []
     for it in items:
         moment = dict(it)

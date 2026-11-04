@@ -270,7 +270,7 @@ def test_trim_both_edges_refused_as_a_whole(wd):
 def test_trim_with_a_passage_outside_the_moment_is_not_refused(wd, monkeypatch):
     write_recipe(wd, spans=[{"start": 1, "end": 5}, {"start": 12, "end": 15}])
     set_moment(wd, start=1.0, end=5.0)
-    monkeypatch.setattr("factory.schemas.MAX_MOMENT_SECONDS", 6)  # (first span's start, last span's end) would not fit
+    monkeypatch.setattr("factory.edits.MAX_MOMENT_SECONDS", 6)  # (first span's start, last span's end) would not fit
     assert apply_edit(wd, 1, TrimEdit(op="trim", start=0.5)) == "render"
     assert (moment(wd)["start"], moment(wd)["end"]) == (1.5, 5.0)  # the last span is outside: its window edge stays
     assert apply_edit(wd, 1, TrimEdit(op="trim", end=0.5)) == "render"
@@ -300,6 +300,15 @@ def test_trim_leaves_a_layout_stamp_of_another_window(wd):
     wd.layout_src(1).write_text(json.dumps({"start": 50.0, "end": 60.0}))  # already stale: must still be re-detected
     apply_edit(wd, 1, TrimEdit(op="trim", end=0.5))
     assert json.loads(wd.layout_src(1).read_text()) == {"start": 50.0, "end": 60.0}
+
+
+def test_trim_too_long_for_the_moment_is_refused_in_french(wd, monkeypatch):
+    monkeypatch.setenv("FACTORY_LANG", "fr")
+    write_recipe(wd, spans=[{"start": 1, "end": 9}])
+    set_moment(wd, start=1.0, end=9.0)
+    monkeypatch.setattr("factory.edits.MAX_MOMENT_SECONDS", 8.2)
+    with pytest.raises(EditError, match="trop long"):
+        apply_edit(wd, 1, TrimEdit(op="trim", end=0.5))
 
 
 def shown_cues(wd):

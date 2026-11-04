@@ -4,7 +4,7 @@ VOD to Clips, for French- or English-speaking Twitch streamers: `/clips <VOD> [T
 
 - Spec: `docs/2026-10-21-clip-factory-design.md` — read it before changing behavior.
 - Orchestration: `.claude/skills/clips/SKILL.md`; judgment agents (Sonnet): `.claude/agents/clip-selector.md`, `layout-checker.md`, `clip-editor.md`.
-- Mechanical work: Python package `factory/` (`uv run python -m factory <prepare|layouts|page|extract|render|check|prefs|clips|retire|retitle|cliptime|diff|prune-subs|edit|history|subs> ...`). Agents write JSON validated by `factory/schemas.py`; scripts apply it.
+- Mechanical work: Python package `factory/` (`uv run python -m factory <prepare|layouts|page|extract|render|check|prefs|clips|retire|retitle|cliptime|diff|prune-subs|edit|trim-moment|history|subs> ...`). Agents write JSON validated by `factory/schemas.py`; scripts apply it.
 - Per-VOD cache: `work/<vod-stem>/`. Output: `~/Videos/clips/<date>/` on Windows, `~/clips/<date>/` on Linux and WSL (`FACTORY_CLIPS` overrides).
 - Platforms: the app ships for Windows (NSIS) and Ubuntu 24.04+/Debian 13+ (`.deb`, ffmpeg from apt). `config.IS_WSL` (`FACTORY_WSL` overrides; the Linux app sets 0) decides whether tools are Windows programs. Fonts are bundled in `factory/fonts/` (OFL/Apache: Anton, Liberation Sans and the subtitle fonts of `config.SUB_FONTS`), the same on every OS.
 - Preferences (0.4.0, spec `docs/2026-11-02-preferences-design.md`): the app saves them and passes `FACTORY_PREFS`; `factory extract` snapshots them to `<WD>/preferences.json` (`WorkDir.prefs()`, defaults when absent); `factory prefs <vod>` prints them for the agents.
