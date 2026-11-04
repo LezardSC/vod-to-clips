@@ -282,6 +282,30 @@ describe("validate screen", () => {
       expect(mocked.trimMoment.mock.calls).toEqual([[1, -0.5, 0.1]]);
     });
 
+    it("the_video_is_released_while_its_file_is_made_again", async () => {
+      let srcDuring: string | null = "unset";
+      const { root, click } = setup();
+      const video = root.querySelector("video")!;
+      mocked.trimMoment.mockImplementation(async () => {
+        srcDuring = video.getAttribute("src");
+        return moment(1);
+      });
+      video.src = "http://asset.localhost/held.mp4";
+      click("end", "0.1");
+      await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
+      expect(srcDuring).toBeNull();
+    });
+
+    it("a_refused_trim_gives_the_video_back", async () => {
+      mocked.trimMoment.mockRejectedValue("no");
+      const { root, click } = setup();
+      const video = root.querySelector("video")!;
+      click("end", "0.1");
+      await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
+      expect(root.querySelector("video")).not.toBe(video); // a new player: the old one was released
+      expect(root.querySelector("video")!.getAttribute("src")).toContain("?v=");
+    });
+
     it("trim_buttons_are_disabled_while_claude_works", () => {
       const root = document.createElement("div");
       const view = showValidate(root, { confirm: () => {}, send: () => {}, cancel: () => {} });
