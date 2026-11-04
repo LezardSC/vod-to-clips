@@ -11,7 +11,7 @@ from .extract import extract
 from .geometry import clip_to_vod, parse_clip_time
 from .lang import tr
 from .media import FfmpegError, frame_sheets
-from .paths import WorkDir, local_path, open_path
+from .paths import WorkDir, local_path, open_path, write_atomic
 from .prepare import STEPS
 from . import history, output
 from .edits import EditError, apply_edit, trim_moment
@@ -389,15 +389,23 @@ def _cmd_edit(args, wd: WorkDir) -> int:
 
 
 def _cmd_trim_moment(args, wd: WorkDir) -> int:
-    """Validation-screen trim: only moments.json changes; the moment's preview and still are made again."""
+    """Validation-screen trim: only moments.json changes; the moment's preview and still are made again. Any failure
+    puts the files back, so the moment stays what the screen shows."""
     if _load_moments(wd) is None:
         return 2
+    saved = {p: p.read_text(encoding="utf-8") if p.exists() else None for p in (wd.moments, wd.layout_src(args.id))}
     try:
         trim_moment(wd, args.id, TrimEdit(op="trim", start=args.start, end=args.end))
-    except (EditError, SchemaError) as e:
+        moment = next(m for m in page.build_assets(wd)["moments"] if m["id"] == args.id)  # only the changed window is made again
+    except (EditError, SchemaError) as e:  # refused: nothing was written
         print(str(e), file=sys.stderr)
         return 2
-    moment = next(m for m in page.build_assets(wd)["moments"] if m["id"] == args.id)  # only the changed window is made again
+    except Exception as e:  # the media could not be made, a locked file included
+        for path, text in saved.items():
+            if text is not None:
+                write_atomic(path, text)
+        print(_message(e), file=sys.stderr)
+        return 2
     print(json.dumps(moment, ensure_ascii=False))
     return 0
 
