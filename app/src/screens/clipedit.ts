@@ -37,7 +37,8 @@ function button(label: string, onClick: () => void): HTMLButtonElement {
   return b;
 }
 
-export function trimTab(clip: Clip, apply: Apply): HTMLElement {
+/** The Trim tab also serves the validation screen's moments: all it reads is the length. */
+export function trimTab(clip: Pick<Clip, "duration">, apply: Apply): HTMLElement {
   const pane = el("div", "pane trim");
   const pending = { start: 0, end: 0 };
   let timer: ReturnType<typeof setTimeout> | undefined;

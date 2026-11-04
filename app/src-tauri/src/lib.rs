@@ -57,6 +57,7 @@ pub fn run() {
             commands::resume_job,
             commands::clip_words,
             commands::edit_clip,
+            commands::trim_moment,
             commands::undo_clip,
             commands::finish_review,
             commands::cancel_job,

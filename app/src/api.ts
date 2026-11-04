@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createDemo, joinPath, type DemoData } from "./demo/backend";
 import { demoScenario } from "./demo/bar";
+import type { Moment } from "./screens/validate";
 
 export type Failure = { reason: "Login" | "Quota" | "Claude" | "Factory"; message: string; detail: string | null };
 export type Phase =
@@ -58,6 +59,9 @@ export const realApi = {
     invoke<string>("clip_words", { id }).then((json) => JSON.parse(json) as { cues: Cue[] }),
   editClip: (id: number, edit: ClipEdit) =>
     invoke<string>("edit_clip", { id, edit: JSON.stringify(edit) }).then((json) => JSON.parse(json) as Clip),
+  /** Moves a proposed moment's start or end (validation screen): its new data, preview and still. */
+  trimMoment: (id: number, edge: "start" | "end", delta: number) =>
+    invoke<string>("trim_moment", { id, edge, delta }).then((json) => JSON.parse(json) as Moment),
   undoClip: (id: number) => invoke<string>("undo_clip", { id }).then((json) => JSON.parse(json) as Clip),
   finishReview: () => invoke<void>("finish_review"),
 };

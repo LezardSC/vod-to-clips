@@ -1,5 +1,7 @@
 import { t } from "../i18n";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { api, type ClipEdit } from "../api";
+import { PENDING, REFRESH, trimTab } from "./clipedit";
 import { el, player, roundParts } from "./dom";
 
 export type Moment = {
@@ -38,6 +40,8 @@ export function changeMessage(kept: number[], requests: ChangeRequest[], note: s
   return `Changes: ${roundParts(requests, note)}. Keeping for now: ${kept.length ? kept.join(", ") : "none"}.`;
 }
 
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
   const box = el("input");
   box.type = "checkbox";
@@ -46,18 +50,23 @@ function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
   box.addEventListener("change", onChange);
 
   const title = el("label", "moment-title");
-  title.append(box, ` ${m.id}. ${m.type_label} — ${m.when} — `, el("strong", undefined, m.hook));
+  const strong = el("strong");
+  const showTitle = () => {
+    strong.textContent = m.hook;
+    title.replaceChildren(box, ` ${m.id}. ${m.type_label} — ${m.when} — `, strong);
+  };
+  showTitle();
 
   // A moved moment rewrites the same files: the query keeps the WebView from showing the old ones.
-  const fresh = `?v=${Date.now()}`;
-  const video = player(convertFileSrc(m.preview) + fresh);
+  let video = player(convertFileSrc(m.preview) + `?v=${Date.now()}`);
 
   const media = el("div", "media");
   media.append(video);
   // The vertical render sits next to the extract instead of being its poster.
+  let still: HTMLImageElement | null = null;
   if (m.still) {
-    const still = el("img", "still");
-    still.src = convertFileSrc(m.still) + fresh;
+    still = el("img", "still");
+    still.src = convertFileSrc(m.still) + `?v=${Date.now()}`;
     still.alt = "";
     media.append(still);
   }
@@ -69,9 +78,45 @@ function card(m: Moment, checked: boolean, onChange: () => void): HTMLElement {
   media.append(change);
 
   const article = el("article", "moment");
+  const status = el("p", "rendering waiting", t("rendering"));
+  const error = el("p", "card-error");
+  status.hidden = error.hidden = true;
+
+  // The same Trim tab as a rendered clip's: the first preview is where a clip that should be longer shows.
+  const length = { duration: m.end - m.start };
+  const apply = async (edit: ClipEdit): Promise<boolean> => {
+    if (edit.op !== "trim") return false;
+    error.hidden = true;
+    article.classList.add("locked");
+    status.hidden = false;
+    trim.dispatchEvent(new Event(REFRESH));
+    article.dispatchEvent(new Event(PENDING, { bubbles: true }));
+    try {
+      Object.assign(m, await api.trimMoment(m.id, edit.edge, edit.delta));
+      length.duration = m.end - m.start;
+      const fresh = `?v=${Date.now()}`;
+      const next = player(convertFileSrc(m.preview) + fresh);
+      video.replaceWith(next);
+      video = next;
+      if (still && m.still) still.src = convertFileSrc(m.still) + fresh;
+      showTitle();
+      return true;
+    } catch (e) {
+      error.textContent = message(e);
+      error.hidden = false;
+      return false;
+    } finally {
+      article.classList.remove("locked");
+      status.hidden = true;
+      trim.dispatchEvent(new Event(REFRESH));
+      article.dispatchEvent(new Event(PENDING, { bubbles: true }));
+    }
+  };
+  const trim = trimTab(length, apply);
+
   article.append(title);
   if (m.low_confidence) article.append(el("p", "warn", t("layoutWarning")));
-  article.append(media);
+  article.append(media, trim, status, error);
   if (m.summary) article.append(el("p", "summary", m.summary));
   if (m.excerpt) article.append(el("blockquote", undefined, m.excerpt));
   return article;
@@ -147,11 +192,17 @@ export function showValidate(
   const lock = () => {
     for (const control of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea"))
       control.disabled = busy;
+    // The Trim tabs read the lock from their ancestors.
+    list.classList.toggle("locked", busy);
+    for (const pane of list.querySelectorAll(".pane.trim")) pane.dispatchEvent(new Event(REFRESH));
   };
+  /** A trim waits for its render (a burst of clicks) or renders: the round is not sent before it is done. */
+  const trimming = () => list.querySelector(".pane.trim.pending, .moment.locked") !== null;
   const sync = () => {
     syncValidate(list, validate, note.value.trim());
-    if (busy) validate.disabled = true;
+    if (busy || trimming()) validate.disabled = true;
   };
+  list.addEventListener(PENDING, sync);
   list.addEventListener("input", sync);
   list.addEventListener("change", sync);
   note.addEventListener("input", sync);

@@ -173,6 +173,11 @@ New `factory` subcommands (machine-read output, English, JSON), called by the Ru
   command: builder's call.)
 - How many undo steps a clip has (for the button): in the clip card of `factory clips` / `edit` / `undo`.
 
+- `factory trim-moment <vod> <id> <start|end> <delta>`: the Trim of the validation screen, on a proposed moment
+  (nothing rendered yet). Same rules as the clip Trim (clamped to the VOD, 0.5 s minimum, 180 s maximum, `speakers`
+  follow the edge) but it only rewrites `moments.json`; the layout is kept. Makes that moment's preview and still
+  again and prints its data (the `factory moments` shape). No undo: a moment is not a published clip.
+
 Tauri commands mirroring these (`clip_words`, `edit_clip`, `undo_clip`), each refused while an agent round runs. A
 manual render is per clip; two clips can be edited one after the other while one renders — whether they render in
 parallel or queued is the builder's call (queued is safer for CPU).
