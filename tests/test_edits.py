@@ -259,6 +259,25 @@ def test_trim_both_edges_refused_as_a_whole(wd):
     assert wd.recipe(1).read_bytes() == before
 
 
+def test_trim_with_a_passage_outside_the_moment_is_not_refused(wd, monkeypatch):
+    write_recipe(wd, spans=[{"start": 1, "end": 5}, {"start": 12, "end": 15}])
+    set_moment(wd, start=1.0, end=5.0)
+    monkeypatch.setattr("factory.schemas.MAX_MOMENT_SECONDS", 6)  # (first span's start, last span's end) would not fit
+    assert apply_edit(wd, 1, TrimEdit(op="trim", start=0.5)) == "render"
+    assert (moment(wd)["start"], moment(wd)["end"]) == (1.5, 5.0)  # the last span is outside: its window edge stays
+    assert apply_edit(wd, 1, TrimEdit(op="trim", end=0.5)) == "render"
+    assert recipe(wd)["spans"][-1]["end"] == 15.5
+    assert (moment(wd)["start"], moment(wd)["end"]) == (1.5, 5.0)
+
+
+def test_trim_one_edge_leaves_the_moments_other_edge(wd):
+    write_recipe(wd, spans=[{"start": 2, "end": 7}])
+    set_moment(wd, start=1.0, end=9.0, speakers=[{"start": 1, "end": 2, "speaker": "content"}])
+    apply_edit(wd, 1, TrimEdit(op="trim", end=0.5))
+    assert (moment(wd)["start"], moment(wd)["end"]) == (1.0, 7.5)
+    assert moment(wd)["speakers"] == [{"start": 1, "end": 2, "speaker": "content"}]
+
+
 def test_censor_elided_word_stars_it(wd):
     wd.transcript.write_text(json.dumps({"model": "fake", "device": "cpu", "segments": [
         {"start": 2.0, "end": 3.0, "text": "l'idiot", "words": [

@@ -94,8 +94,8 @@ Every edit goes through the factory (Python): the app never writes the JSON itse
 
 | Edit | Files changed | Render |
 |---|---|---|
-| Start ±Δ | `spans[0].start` in the recipe, `start` in `moments.json` | yes |
-| End ±Δ | `spans[-1].end` in the recipe, `end` in `moments.json` | yes |
+| Start ±Δ | `spans[0].start` in the recipe, `start` in `moments.json` if that span overlaps the moment's window | yes |
+| End ±Δ | `spans[-1].end` in the recipe, `end` in `moments.json` if that span overlaps the moment's window | yes |
 | Retype a word | `fixes` in `subs/<id>.json` (`at` = the word's start) | yes |
 | Censor / uncensor | `censor` in `subs/<id>.json` | yes |
 | Remove a word | `drop` in `subs/<id>.json` | yes |
@@ -113,6 +113,8 @@ Every edit goes through the factory (Python): the app never writes the JSON itse
   Going past the extract's margin (`MARGIN`, 5 s) re-extracts, which is slower but works (`ensure_extract`).
 - **One edit per burst**: a burst on both edges is one edit (`{"op":"trim","start":Δ,"end":Δ}`): one render, one undo
   entry, refused as a whole.
+- **A span outside the moment** (a passage the streamer added, which the skill allows): trimming it leaves the moment's
+  window alone, and a trim never moves the window's other edge.
 - **Preferences**: manual edits are not checked against the VOD's preference rules (the streamer is choosing on
   purpose), like `waived`.
 - **Errors** (validation, render failure, a clip file held open by another program) show on the card in plain words
