@@ -93,8 +93,14 @@ def _trim(wd: WorkDir, moment_id: int, edit: TrimEdit) -> Next:
     start, end = _moved_edges(first, last, edit, vod_duration(wd))
     if (start, end) == (first.start, last.end):
         return "none"
+    moved_start, moved_end = start != first.start, end != last.end
     first.start, last.end = start, end
-    new_moment = _moved_moment(moment, start, end)
+    # A span may lie outside the moment's window (a passage the streamer had added): the window does not follow it.
+    def in_window(s: Span) -> bool:
+        return s.start < moment.end and s.end > moment.start
+
+    new_moment = _moved_moment(moment, start if moved_start and in_window(first) else moment.start,
+                               end if moved_end and in_window(last) else moment.end)
     try:
         new_recipe = Recipe.model_validate({**recipe.model_dump(), "spans": [s.model_dump() for s in spans]})
     except ValidationError as e:
