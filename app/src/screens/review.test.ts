@@ -230,7 +230,7 @@ describe("review screen", () => {
       card(root, 1).querySelector<HTMLButtonElement>('.trim button[data-edge="end"][data-step="0.5"]')!.click();
       expect(sendButton.disabled).toBe(true); // the render has not started yet
       await vi.advanceTimersByTimeAsync(1000);
-      expect(mocked.editClip).toHaveBeenCalledWith(1, { op: "trim", edge: "end", delta: 0.5 });
+      expect(mocked.editClip).toHaveBeenCalledWith(1, { op: "trim", start: 0, end: 0.5 });
       expect(sendButton.disabled).toBe(true);
       edit.done({ ...clip(1), duration: 42.5, undo: 1 });
       await vi.advanceTimersByTimeAsync(0);
@@ -250,7 +250,7 @@ describe("review screen", () => {
       expect(card(root, 1).querySelector<HTMLInputElement>('[name="post_title"]')!.disabled).toBe(true);
       expect(card(root, 1).querySelector<HTMLButtonElement>(".trim button")!.disabled).toBe(false);
       await vi.advanceTimersByTimeAsync(1000);
-      expect(mocked.editClip).toHaveBeenCalledWith(1, { op: "trim", edge: "end", delta: 0.5 });
+      expect(mocked.editClip).toHaveBeenCalledWith(1, { op: "trim", start: 0, end: 0.5 });
       await vi.advanceTimersByTimeAsync(0);
       expect(undo.disabled).toBe(false);
       expect(card(root, 1).querySelector<HTMLInputElement>('[name="post_title"]')!.disabled).toBe(false);

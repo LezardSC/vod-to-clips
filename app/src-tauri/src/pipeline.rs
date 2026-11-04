@@ -358,16 +358,18 @@ impl Pipeline {
         Ok(card)
     }
 
-    /// Moves the start or end of proposed moment `id` (validation, nothing rendered yet) and returns its new data
+    /// Moves the start and end of proposed moment `id` (validation, nothing rendered yet) and returns its new data
     /// with its new preview and still (`factory trim-moment`).
-    pub fn trim_moment(&self, id: u32, edge: String, delta: f64) -> Result<String, String> {
+    pub fn trim_moment(&self, id: u32, start: f64, end: f64) -> Result<String, String> {
         self.manual(|vod| {
             vec![
                 "trim-moment".into(),
                 vod,
                 id.to_string(),
-                edge,
-                delta.to_string(),
+                "--start".into(),
+                start.to_string(),
+                "--end".into(),
+                end.to_string(),
             ]
         })
     }
@@ -2336,11 +2338,11 @@ mod tests {
     fn trim_moment_runs_factory_trim_moment_and_returns_the_moment() {
         let mut env = Env::new(&[]);
         let (p, _rx) = reviewing(&mut env);
-        let moment = p.trim_moment(1, "end".into(), 0.5).unwrap();
+        let moment = p.trim_moment(1, -0.5, 0.5).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&moment).unwrap()["id"], 1);
         assert_eq!(
             factory_calls(&env).last().unwrap(),
-            &format!("trim-moment {} 1 end 0.5", vod())
+            &format!("trim-moment {} 1 --start -0.5 --end 0.5", vod())
         );
         assert!(p.inner.lock().hand_edited.is_empty());
         assert_eq!(p.inner.lock().manual, 0);
@@ -2370,7 +2372,7 @@ mod tests {
         p.start_job(vod(), None).unwrap();
         assert_eq!(p.edit_clip(1, "{}".into()).unwrap_err(), busy());
         assert_eq!(p.undo_clip(1).unwrap_err(), busy());
-        assert_eq!(p.trim_moment(1, "end".into(), 0.1).unwrap_err(), busy());
+        assert_eq!(p.trim_moment(1, 0.0, 0.1).unwrap_err(), busy());
         assert_eq!(p.clip_words(1).unwrap_err(), busy());
         assert_eq!(p.finish_review().unwrap_err(), busy());
         p.cancel();

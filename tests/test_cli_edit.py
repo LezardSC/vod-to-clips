@@ -6,7 +6,7 @@ from conftest import recipe_dict
 from factory import cli, history
 from factory.cli import main
 from factory.media import probe
-from factory.output import load_rendered, publish
+from factory.output import load_rendered, publish, save_rendered
 from factory.render import RenderError, render_clip
 from factory.schemas import Recipe
 from test_render import wd, write_recipe  # noqa: F401  (fixture)
@@ -41,7 +41,7 @@ def fake_render(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "render_clip", render)
 
 
-TRIM = '{"op":"trim","edge":"end","delta":0.5}'
+TRIM = '{"op":"trim","end":0.5}'
 
 
 def test_edit_trim_prints_card_with_undo_1(published, tmp_path, capsys, fake_render):
@@ -64,7 +64,7 @@ def test_edit_invalid_json_exit_2_files_unchanged(published, tmp_path, capsys):
 
 def test_edit_refused_trim_leaves_no_history_entry(published, tmp_path, capsys):
     before = published.recipe(1).read_bytes()
-    assert _run(published, tmp_path, "edit", "1", '{"op":"trim","edge":"start","delta":99}') == 2
+    assert _run(published, tmp_path, "edit", "1", '{"op":"trim","start":99}') == 2
     assert capsys.readouterr().err.strip()
     assert published.recipe(1).read_bytes() == before
     assert history.steps(published, 1) == 0

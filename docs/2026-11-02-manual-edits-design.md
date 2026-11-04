@@ -111,6 +111,8 @@ Every edit goes through the factory (Python): the app never writes the JSON itse
   (the streamer asks the agent to change cuts); so are zooms or pop-ups left outside the kept spans. A start before the
   VOD's 0 or an end past its length is clamped. After a trim, `prune-subs` runs (edits on words no longer shown go).
   Going past the extract's margin (`MARGIN`, 5 s) re-extracts, which is slower but works (`ensure_extract`).
+- **One edit per burst**: a burst on both edges is one edit (`{"op":"trim","start":Δ,"end":Δ}`): one render, one undo
+  entry, refused as a whole.
 - **Preferences**: manual edits are not checked against the VOD's preference rules (the streamer is choosing on
   purpose), like `waived`.
 - **Errors** (validation, render failure, a clip file held open by another program) show on the card in plain words
@@ -173,12 +175,12 @@ New `factory` subcommands (machine-read output, English, JSON), called by the Ru
   command: builder's call.)
 - How many undo steps a clip has (for the button): in the clip card of `factory clips` / `edit` / `undo`.
 
-- `factory trim-moment <vod> <id> <start|end> <delta>`: the Trim of the validation screen, on a proposed moment
+- `factory trim-moment <vod> <id> [--start Δ] [--end Δ]`: the Trim of the validation screen, on a proposed moment
   (nothing rendered yet). Same rules as the clip Trim (clamped to the VOD, 0.5 s minimum, 180 s maximum, `speakers`
   follow the edge) but it only rewrites `moments.json`; the layout is kept. Makes that moment's preview and still
   again and prints its data (the `factory moments` shape). No undo: a moment is not a published clip.
 
-Tauri commands mirroring these (`clip_words`, `edit_clip`, `undo_clip`), each refused while an agent round runs. A
+Tauri commands mirroring these (`clip_words`, `edit_clip`, `trim_moment`, `undo_clip`), each refused while an agent round runs. A
 manual render is per clip; two clips can be edited one after the other while one renders — whether they render in
 parallel or queued is the builder's call (queued is safer for CPU).
 

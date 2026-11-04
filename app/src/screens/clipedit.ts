@@ -58,12 +58,10 @@ export function trimTab(clip: Pick<Clip, "duration">, apply: Apply): HTMLElement
   };
   const flush = async () => {
     timer = undefined;
-    const deltas = { ...pending };
+    const { start, end } = pending;
     pending.start = pending.end = 0;
     preview();
-    for (const edge of ["start", "end"] as const) {
-      if (deltas[edge] && !(await apply({ op: "trim", edge, delta: deltas[edge] }))) break;
-    }
+    if (start || end) await apply({ op: "trim", start, end }); // one edit: one render, one undo step
   };
   for (const edge of ["start", "end"] as const) {
     const row = el("div", "row");

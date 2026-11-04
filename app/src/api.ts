@@ -35,7 +35,7 @@ export type Cue = {
 export type WordAction = "fix" | "censor" | "uncensor" | "drop" | "add_after" | "add_before" | "reset";
 /** A manual edit of a clip (`factory edit`). */
 export type ClipEdit =
-  | { op: "trim"; edge: "start" | "end"; delta: number }
+  | { op: "trim"; start: number; end: number }
   | { op: "word"; at: number; action: WordAction; text?: string }
   | { op: "text"; field: "hook" | "post_title" | "post_description"; text: string };
 export type Resume = { moments: number; clips: number };
@@ -59,9 +59,9 @@ export const realApi = {
     invoke<string>("clip_words", { id }).then((json) => JSON.parse(json) as { cues: Cue[] }),
   editClip: (id: number, edit: ClipEdit) =>
     invoke<string>("edit_clip", { id, edit: JSON.stringify(edit) }).then((json) => JSON.parse(json) as Clip),
-  /** Moves a proposed moment's start or end (validation screen): its new data, preview and still. */
-  trimMoment: (id: number, edge: "start" | "end", delta: number) =>
-    invoke<string>("trim_moment", { id, edge, delta }).then((json) => JSON.parse(json) as Moment),
+  /** Moves a proposed moment's start and end (validation screen): its new data, preview and still. */
+  trimMoment: (id: number, start: number, end: number) =>
+    invoke<string>("trim_moment", { id, start, end }).then((json) => JSON.parse(json) as Moment),
   undoClip: (id: number) => invoke<string>("undo_clip", { id }).then((json) => JSON.parse(json) as Clip),
   finishReview: () => invoke<void>("finish_review"),
 };

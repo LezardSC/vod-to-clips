@@ -178,8 +178,8 @@ class SubtitleEdits(_M):
 
 class TrimEdit(_M):
     op: Literal["trim"]
-    edge: Literal["start", "end"]
-    delta: float  # seconds; positive = later
+    start: float = 0.0  # seconds the start moves; positive = later
+    end: float = 0.0  # seconds the end moves; positive = later
 
 
 class WordEdit(_M):

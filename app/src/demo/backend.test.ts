@@ -297,10 +297,10 @@ describe("demo manual edits", () => {
 
   it("demo_edit_trim_changes_duration_and_undo", async () => {
     const { api, clip } = await reviewing();
-    const a = await settle(api.editClip(clip.id, { op: "trim", edge: "end", delta: 2 }));
+    const a = await settle(api.editClip(clip.id, { op: "trim", start: 0, end: 2 }));
     expect(a.duration).toBe(clip.duration + 2);
     expect(a.undo).toBe(1);
-    const b = await settle(api.editClip(clip.id, { op: "trim", edge: "start", delta: -1 }));
+    const b = await settle(api.editClip(clip.id, { op: "trim", start: -1, end: 0 }));
     expect(b.duration).toBe(clip.duration + 3);
     expect(b.undo).toBe(2);
     const back = await settle(api.undoClip(clip.id));
@@ -310,7 +310,7 @@ describe("demo manual edits", () => {
 
   it("demo_trim_past_180_s_is_refused", async () => {
     const { api, clip } = await reviewing();
-    const p = api.editClip(clip.id, { op: "trim", edge: "end", delta: 200 });
+    const p = api.editClip(clip.id, { op: "trim", start: 0, end: 200 });
     const caught = p.catch((e) => e);
     await vi.runAllTimersAsync();
     expect(await caught).toBe("Demo: trim refused");

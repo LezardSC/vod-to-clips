@@ -3,8 +3,9 @@ from typing import get_args
 
 import pytest
 
-from factory import config
+from factory import config, page
 from factory.cli import main
+from factory.media import FfmpegError
 from factory.page import TYPE_EN, TYPE_FR, build
 from factory.paths import WorkDir
 from factory.schemas import MomentType
@@ -222,7 +223,7 @@ def test_trim_moment_moves_the_edge_and_makes_the_media_again(wd, tmp_path, caps
     kept = (root / "previews" / "2.mp4").stat().st_mtime_ns
     layout_before = wd.layout(1).read_bytes()
     capsys.readouterr()
-    assert run_trim(wd, tmp_path, "1", "end", "0.5") == 0
+    assert run_trim(wd, tmp_path, "1", "--end", "0.5") == 0
     shown = json.loads(capsys.readouterr().out)
     assert (shown["id"], shown["start"], shown["end"]) == (1, 1, 5.5)
     assert shown["preview"] and shown["still"]
@@ -235,14 +236,23 @@ def test_trim_moment_moves_the_edge_and_makes_the_media_again(wd, tmp_path, caps
 def test_trim_moment_refused_writes_nothing(wd, tmp_path, capsys):
     write(wd, [moment(1, 1, 5, "a")], [layout(1, 0.9)])
     before = wd.moments.read_bytes()
-    assert run_trim(wd, tmp_path, "1", "start", "3.8") == 2
+    assert run_trim(wd, tmp_path, "1", "--start", "3.8") == 2
     assert "start cannot go that close" in capsys.readouterr().err
-    assert run_trim(wd, tmp_path, "9", "end", "1") == 2
+    assert run_trim(wd, tmp_path, "9", "--end", "1") == 2
     assert wd.moments.read_bytes() == before
 
 
 def test_trim_moment_follows_the_speakers(wd, tmp_path):
     spk = [{"start": 1, "end": 5, "speaker": "streamer"}]
     write(wd, [{**moment(1, 1, 5, "a"), "speakers": spk}], [layout(1, 0.9)])
-    assert run_trim(wd, tmp_path, "1", "end", "-1") == 0
+    assert run_trim(wd, tmp_path, "1", "--end", "-1") == 0
     assert json.loads(wd.moments.read_text())["moments"][0]["speakers"][0]["end"] == 4
+
+
+def test_trim_moment_both_edges_makes_the_media_once(wd, tmp_path, monkeypatch, capsys):
+    write(wd, [moment(1, 1, 5, "a")], [layout(1, 0.9)])
+    made = []
+    monkeypatch.setattr(page, "_preview", lambda vod, s, e, out: (made.append((s, e)), out.write_bytes(b"x")))
+    monkeypatch.setattr(page, "still", lambda vod, lay, t, out, layout_prefs=None: out.write_bytes(b"x"))
+    assert run_trim(wd, tmp_path, "1", "--start", "-0.5", "--end", "0.5") == 0
+    assert made == [(0.5, 5.5)]
