@@ -2,7 +2,7 @@
 and, once it is replaced, the clip's video from before the change.
 
 Layout: <WD>/history/<id>/<n>/ (n = 1, 2, … oldest first) with entry.json {"mp4", "kind", "open"}, recipe.json,
-subs.json (absent if the clip had none), layout.json, moment.json (its entry of moments.json), rendered.json (the
+subs.json (absent if the clip had none), layout.json, layout_src.json (which window the layout counts for), moment.json (its entry of moments.json), rendered.json (the
 clip's record in <WD>/rendered.json, absent if it had none) and video.mp4.
 An entry is open while its change is being made: a publish then moves the replaced clip into it.
 """
@@ -18,7 +18,7 @@ from .lang import tr
 from .paths import WorkDir, write_atomic
 from .schemas import ClipFiles, Recipe
 
-_FILES = ("recipe.json", "subs.json", "layout.json")
+_FILES = ("recipe.json", "subs.json", "layout.json", "layout_src.json")
 _MOMENT = "moment.json"
 _VIDEO = "video.mp4"
 _RECORD = "rendered.json"
@@ -65,7 +65,8 @@ def _set_meta(entry: Path, meta: dict) -> None:
 
 
 def _sources(wd: WorkDir, moment_id: int) -> dict[str, Path]:
-    return {"recipe.json": wd.recipe(moment_id), "subs.json": wd.subs(moment_id), "layout.json": wd.layout(moment_id)}
+    return {"recipe.json": wd.recipe(moment_id), "subs.json": wd.subs(moment_id), "layout.json": wd.layout(moment_id),
+            "layout_src.json": wd.layout_src(moment_id)}
 
 
 def _moments(wd: WorkDir) -> dict:

@@ -256,3 +256,10 @@ def test_trim_moment_both_edges_makes_the_media_once(wd, tmp_path, monkeypatch, 
     monkeypatch.setattr(page, "still", lambda vod, lay, t, out, layout_prefs=None: out.write_bytes(b"x"))
     assert run_trim(wd, tmp_path, "1", "--start", "-0.5", "--end", "0.5") == 0
     assert made == [(0.5, 5.5)]
+
+
+def test_trim_moment_moves_the_layout_stamp(wd, tmp_path, capsys):
+    write(wd, [moment(1, 1, 5, "a")], [layout(1, 0.9)])
+    wd.layout_src(1).write_text(json.dumps({"start": 1, "end": 5}))
+    assert run_trim(wd, tmp_path, "1", "--end", "0.5") == 0
+    assert json.loads(wd.layout_src(1).read_text()) == {"start": 1, "end": 5.5}

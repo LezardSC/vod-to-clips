@@ -278,6 +278,22 @@ def test_trim_one_edge_leaves_the_moments_other_edge(wd):
     assert moment(wd)["speakers"] == [{"start": 1, "end": 2, "speaker": "content"}]
 
 
+def test_trim_moves_the_layout_stamp_with_the_window(wd):
+    write_recipe(wd)
+    set_moment(wd, start=1.0, end=9.0)
+    wd.layout_src(1).write_text(json.dumps({"start": 1.0, "end": 9.0}))
+    apply_edit(wd, 1, TrimEdit(op="trim", end=0.5))
+    assert json.loads(wd.layout_src(1).read_text()) == {"start": 1.0, "end": 9.5}
+
+
+def test_trim_leaves_a_layout_stamp_of_another_window(wd):
+    write_recipe(wd)
+    set_moment(wd, start=1.0, end=9.0)
+    wd.layout_src(1).write_text(json.dumps({"start": 50.0, "end": 60.0}))  # already stale: must still be re-detected
+    apply_edit(wd, 1, TrimEdit(op="trim", end=0.5))
+    assert json.loads(wd.layout_src(1).read_text()) == {"start": 50.0, "end": 60.0}
+
+
 def shown_cues(wd):
     return subtitle_cues(clip_words(wd, [Span(start=1, end=9)]), SubtitleEdits(**subs(wd)), language="en")
 
