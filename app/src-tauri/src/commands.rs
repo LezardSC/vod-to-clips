@@ -275,6 +275,7 @@ fn emit(app: &AppHandle, event: Event) {
         Event::Step(step) => app.emit("step", step),
         Event::Say(text) => app.emit("say", text),
         Event::Progress(line) => app.emit("progress", line),
+        Event::Warning(message) => app.emit("warning", message),
         Event::Quota {
             five_hour,
             seven_day,

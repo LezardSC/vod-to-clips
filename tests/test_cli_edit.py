@@ -194,6 +194,17 @@ def test_subs_json_loads_a_file_with_a_stale_streamer_mark(published, tmp_path, 
     assert [c["streamer"] for c in cues] == [False, True, False, False]
 
 
+def test_history_snapshot_goes_on_after_a_clip_that_fails(published, tmp_path, capsys):
+    rec = load_rendered(published)
+    rec.clips[2] = rec.clips[1]
+    rec.clips[3] = rec.clips[1]
+    save_rendered(published, rec)
+    published.recipe(3).write_text(published.recipe(1).read_text())
+    assert _run(published, tmp_path, "history", "snapshot") == 2  # clip 2 has no recipe
+    assert "clip 2" in capsys.readouterr().err
+    assert (history.steps(published, 1), history.steps(published, 2), history.steps(published, 3)) == (1, 0, 1)
+
+
 def test_undo_of_a_trim_puts_the_layout_stamp_back(published, tmp_path, capsys, fake_render):
     window = json.loads(published.moments.read_text())["moments"][0]
     stamp = {"start": window["start"], "end": window["end"]}

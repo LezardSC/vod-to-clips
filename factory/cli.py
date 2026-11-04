@@ -416,8 +416,15 @@ def _cmd_history(args, wd: WorkDir) -> int:
             ids = _parse_ids(args.ids, "--ids") if args.ids else sorted(output.load_rendered(wd).clips)
             if ids is None:
                 return 2
-            for i in sorted(ids):
-                history.snapshot(wd, i, "agent")
+            failed = False
+            for i in sorted(ids):  # one clip that cannot be saved must not leave the others without undo
+                try:
+                    history.snapshot(wd, i, "agent")
+                except Exception as e:
+                    print(_message(e), file=sys.stderr)
+                    failed = True
+            if failed:
+                return 2
         elif args.action == "prune":
             kept = history.prune(wd)
             if kept:

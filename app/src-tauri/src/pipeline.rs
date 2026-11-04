@@ -126,6 +126,8 @@ pub enum Event {
     Say(String),
     /// A stderr line of a `factory` command.
     Progress(String),
+    /// Something the user should know, though the step goes on.
+    Warning(String),
     Quota {
         five_hour: f32,
         seven_day: f32,
@@ -525,7 +527,15 @@ impl Pipeline {
                 return inner.round(text, session, start);
             };
             // A review round: every clip gets an undo entry, kept only for the clips it changed.
-            inner.history_quietly("snapshot", &vod);
+            if let Err(e) = inner.history("snapshot", &vod) {
+                inner.emit(Event::Warning(format!(
+                    "{} {e}",
+                    tr(
+                        "Certains clips ne pourront pas être annulés après cette série :",
+                        "Some clips cannot be undone after this round:",
+                    )
+                )));
+            }
             let outcome = inner.round(text, session, start);
             inner.history_quietly("prune", &vod);
             outcome
@@ -828,10 +838,13 @@ impl Inner {
 
     /// Runs `factory history <action> <vod>`; a failure only shows as a progress line.
     fn history_quietly(&self, action: &str, vod: &str) {
-        let args = ["history".to_owned(), action.to_owned(), vod.to_owned()];
-        if let Err(e) = self.untracked(&args) {
+        if let Err(e) = self.history(action, vod) {
             self.emit(Event::Progress(e));
         }
+    }
+
+    fn history(&self, action: &str, vod: &str) -> Result<String, String> {
+        self.untracked(&["history".to_owned(), action.to_owned(), vod.to_owned()])
     }
 
     /// Runs a `factory` command `cancel` does not kill, without progress lines: its stdout,
@@ -2436,6 +2449,25 @@ mod tests {
             assert!(words.join().unwrap().is_ok());
         });
         until_rest(&rx);
+    }
+
+    #[test]
+    fn failed_snapshot_warns_and_the_round_still_runs() {
+        let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
+        let mut env = Env::new(&[
+            ("FAKE_FACTORY", "snapshot_fail"),
+            ("FAKE_FIXTURE", turn1.as_str()),
+        ]);
+        let (p, rx) = reviewing(&mut env);
+        p.send_message("Clip changes: [1] a.".into()).unwrap();
+        let events = until_rest(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Warning(w) if w.contains("clip 2: no recipe"))),
+            "{events:?}"
+        );
+        assert!(env.claude_calls().len() >= 2);
     }
 
     #[test]

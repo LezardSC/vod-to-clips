@@ -140,6 +140,14 @@ def test_undo_restores_subs_that_existed(wd, tmp_path, no_render):
     assert load_rendered(wd).clips[1].subs == json.loads(subs0)
 
 
+def test_retitle_of_a_clip_without_an_open_entry_keeps_a_version(wd, tmp_path, no_render):
+    _pub(wd, tmp_path, b"v1")
+    wd.history_dir.mkdir()  # left by a clip whose changes were all undone, or by a snapshot that failed on this clip
+    _write_recipe(wd, 1, _recipe(title="Autre titre"))
+    output.retitle(wd, 1)
+    assert len(_previous(wd)) == 1
+
+
 def test_undo_title_only_renames_back(wd, tmp_path, no_render):
     old = _pub(wd, tmp_path, b"v1")
     history.snapshot(wd, 1, "manual")
