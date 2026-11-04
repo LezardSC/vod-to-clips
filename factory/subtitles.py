@@ -109,12 +109,9 @@ def _glue(prev: str, nxt: str) -> str:
 
 
 def censor_word(text: str) -> str:
-    """First letter kept, other letters starred, surrounding spaces and punctuation kept."""
-    m = re.search(r"\w+", text)
-    if not m:
-        return text
-    core = m.group()
-    return text[:m.start()] + core[0] + "*" * (len(core) - 1) + text[m.end():]
+    """In every run of letters, the first letter kept and the others starred ("l'enculé": the elided "l" alone would
+    change nothing); spaces and punctuation kept."""
+    return re.sub(r"\w+", lambda m: m[0][0] + "*" * (len(m[0]) - 1), text)
 
 
 @lru_cache(maxsize=None)

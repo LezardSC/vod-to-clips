@@ -69,6 +69,11 @@ def test_sensitive_words_are_censored_automatically(tmp_path):
     assert "violet" in ass and "violon" in ass
 
 
+def test_censor_word_stars_an_elided_word():
+    assert censor_word(" l'enculé") == " l'e*****"
+    assert censor_word(" aujourd'hui,") == " a******'h**,"
+
+
 def test_edits_fix_and_censor_words(tmp_path):
     edits = SubtitleEdits(moment_id=1, fixes=[SubFix(at=2, text="bonjour")], censor=[3])
     ws = apply_edits(words_at([1, 2, 3]), edits, language="fr")
