@@ -5,7 +5,7 @@ import pytest
 from factory.config import MAX_CLIP_SECONDS
 from factory.edits import EditError, apply_edit
 from factory.subtitles import clip_words, subtitle_cues
-from factory.schemas import ClipEditRequest, Span, SubtitleEdits, TextEdit, TrimEdit, WordEdit
+from factory.schemas import ClipEditRequest, Span, SubtitleEdits, TextEdit, TrimEdit, WordEdit, WordsEdit
 
 from conftest import moment_dict
 from test_render import wd, write_recipe  # noqa: F401  (fixture)
@@ -370,3 +370,26 @@ def test_set_voice_refused_on_a_dropped_word_and_with_a_mic_track(wd):
     wd.mark_done("transcribe", source="voice")
     with pytest.raises(EditError):
         apply_edit(wd, 1, word(2.5, "set_content"))
+
+
+def test_words_edit_applies_every_edit_in_order_in_one_write(wd):
+    write_recipe(wd)
+    assert apply_edit(wd, 1, WordsEdit(op="words", edits=[word(2.5, "fix", "pain"), word(2.5, "fix", "vin")])) == "render"
+    assert subs(wd)["fixes"] == [{"at": 2.5, "text": "vin"}]
+    assert subs(wd)["streamer"] == [2.5]
+
+
+def test_words_edit_parses_by_op_and_needs_an_edit():
+    batch = {"op": "words", "edits": [{"op": "word", "at": 2.5, "action": "drop"}]}
+    assert isinstance(ClipEditRequest.model_validate({"edit": batch}).edit, WordsEdit)
+    with pytest.raises(ValueError):
+        ClipEditRequest.model_validate({"edit": {"op": "words", "edits": []}})
+
+
+def test_words_edit_refused_as_a_whole_leaves_the_subs_untouched(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, word(2.5, "fix", "pain"))
+    before = wd.subs(1).read_text()
+    with pytest.raises(EditError):
+        apply_edit(wd, 1, WordsEdit(op="words", edits=[word(2.5, "fix", "vin"), word(99.0, "drop")]))
+    assert wd.subs(1).read_text() == before

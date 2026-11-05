@@ -177,6 +177,34 @@ describe("review screen", () => {
       expect(root.querySelectorAll(".moment").length).toBe(1);
     });
 
+    it("queued_subtitle_changes_block_everything_else_until_applied", async () => {
+      mocked.clipWords.mockResolvedValue({
+        cues: [{ ats: [1], text: "hi", whisper: "hi", state: "plain", streamer: false, voice: "streamer" }],
+      });
+      const { root, sendButton, finish } = mount([clip(1)]);
+      write(agentBox(root, 1), "shorter");
+      expect(sendButton.disabled).toBe(false);
+      tab(root, 1, "subtitles").click();
+      await settle();
+      card(root, 1).querySelector<HTMLButtonElement>(".word")!.click();
+      card(root, 1).querySelector<HTMLButtonElement>('[data-action="drop"]')!.click();
+      const finished = root.querySelector<HTMLButtonElement>("#finish")!;
+      expect(sendButton.disabled).toBe(true);
+      expect(finished.disabled).toBe(true);
+      expect(card(root, 1).querySelector<HTMLButtonElement>(".undo")!.disabled).toBe(true);
+      expect(card(root, 1).querySelector<HTMLElement>(".note:not(.pane *)")!.hidden).toBe(false);
+      retitle(root, 1);
+      expect(mocked.editClip).not.toHaveBeenCalled();
+      tab(root, 1, "subtitles").click();
+      mocked.editClip.mockResolvedValueOnce({ ...clip(1), undo: 1 });
+      card(root, 1).querySelector<HTMLButtonElement>(".queue-bar button")!.click();
+      await settle();
+      expect(mocked.editClip).toHaveBeenCalledWith(1, { op: "words", edits: [{ op: "word", at: 1, action: "drop" }] });
+      expect(sendButton.disabled).toBe(false);
+      expect(finished.disabled).toBe(false);
+      expect(finish).not.toHaveBeenCalled();
+    });
+
     it("edit_releases_the_video_before_calling", () => {
       const { root } = mount([clip(1)]);
       let held: boolean | null = null;

@@ -1,7 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, type Clip, type ClipEdit } from "../api";
 import { type Key, t } from "../i18n";
-import { PENDING, REFRESH, SHOWN, seconds, subtitlesTab, textTab, trimTab } from "./clipedit";
+import { PENDING, QUEUED, REFRESH, SHOWN, seconds, subtitlesTab, textTab, trimTab } from "./clipedit";
 import { el, errorMessage, player, releaseVideos, roundParts } from "./dom";
 import { type ChangeRequest, changeRequests } from "./validate";
 
@@ -15,6 +15,8 @@ type Card = {
   clip: Clip;
   /** A manual edit or undo is rendering this clip, or a burst of Trim clicks waits for its render. */
   editing(): boolean;
+  /** Subtitle changes wait in the Subtitles tab for "Apply": the screen sends nothing and finishes nothing meanwhile. */
+  queued(): boolean;
   /** Shows `next` (the same clip after a render or an agent round) without rebuilding the tabs. */
   update(next: Clip): void;
   /** Loads the clip's video again (after it was released). */
@@ -53,8 +55,10 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
   const agent = el("div", "pane agent");
   agent.append(change);
 
-  const run = async (call: () => Promise<Clip>): Promise<boolean> => {
+  const run = async (call: () => Promise<Clip>, words = false): Promise<boolean> => {
     if (article.classList.contains("locked") || article.classList.contains("trimming")) return false;
+    // Subtitle changes wait: only their own Apply (a "words" edit) goes through.
+    if (article.classList.contains("queued") && !words) return false;
     error.hidden = true;
     rendering = true;
     releaseVideos(article);
@@ -77,7 +81,7 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
       changed();
     }
   };
-  const apply = (edit: ClipEdit) => run(() => api.editClip(clip.id, edit));
+  const apply = (edit: ClipEdit) => run(() => api.editClip(clip.id, edit), edit.op === "words");
   undo.onclick = () => void run(() => api.undoClip(clip.id));
 
   const panes = [trimTab(clip, apply), subtitlesTab(clip, apply), textTab(clip, apply), agent];
@@ -105,6 +109,17 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
     sync();
     changed();
   });
+  const waiting = el("p", "note", t("subsQueued"));
+  waiting.hidden = true;
+  editor.append(waiting);
+  // Subtitle changes wait for "Apply": every other edit, Undo, Send and Finished wait for them.
+  panes[1].addEventListener(QUEUED, () => {
+    const queued = panes[1].classList.contains("queued");
+    article.classList.toggle("queued", queued);
+    waiting.hidden = !queued;
+    sync();
+    changed();
+  });
   const media = el("div", "media");
   media.append(video, editor);
   const summary = el("p", "summary");
@@ -114,7 +129,7 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
     const locked = rendering || screenLocked;
     article.classList.toggle("locked", locked);
     status.hidden = !rendering;
-    undo.disabled = locked || article.classList.contains("trimming") || clip.undo === 0;
+    undo.disabled = locked || article.classList.contains("trimming") || article.classList.contains("queued") || clip.undo === 0;
     change.disabled = screenLocked;
     for (const pane of panes) pane.dispatchEvent(new CustomEvent(REFRESH, { detail: { clip: clipChanged } }));
   };
@@ -147,6 +162,7 @@ function card(first: Clip, onInput: () => void, changed: () => void): Card {
     article,
     clip,
     editing: () => rendering || panes[0].classList.contains("pending"),
+    queued: () => panes[1].classList.contains("queued"),
     update,
     reload,
     lock(locked) {
@@ -198,7 +214,7 @@ export function showReview(
   const agentBoxes = () => list.querySelectorAll<HTMLTextAreaElement>("textarea[data-id]");
 
   const sync = () => {
-    const editing = cards.some((c) => c.editing());
+    const editing = cards.some((c) => c.editing() || c.queued());
     send.disabled =
       busy || finishing || editing || (changeRequests(list).length === 0 && note.value.trim() === "");
     finish.disabled = busy || finishing || editing;

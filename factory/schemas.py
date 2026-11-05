@@ -195,13 +195,19 @@ class WordEdit(_M):
     text: str | None = None  # required for fix / add_after / add_before
 
 
+class WordsEdit(_M):
+    """Several word edits applied in order: one render, one undo step."""
+    op: Literal["words"]
+    edits: list[WordEdit] = Field(min_length=1)
+
+
 class TextEdit(_M):
     op: Literal["text"]
     field: Literal["hook", "post_title", "post_description"]
     text: str
 
 
-ClipEdit = Annotated[TrimEdit | WordEdit | TextEdit, Field(discriminator="op")]
+ClipEdit = Annotated[TrimEdit | WordEdit | WordsEdit | TextEdit, Field(discriminator="op")]
 
 
 class ClipEditRequest(_M):

@@ -48,6 +48,8 @@ export type WordAction =
 export type ClipEdit =
   | { op: "trim"; start: number; end: number }
   | { op: "word"; at: number; action: WordAction; text?: string }
+  /** Several word edits, applied in order: one render, one undo step. */
+  | { op: "words"; edits: { op: "word"; at: number; action: WordAction; text?: string }[] }
   | { op: "text"; field: "hook" | "post_title" | "post_description"; text: string };
 export type Resume = { moments: number; clips: number };
 export type Done = { ok: boolean; message: string; files: string[] };

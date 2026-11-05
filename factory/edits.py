@@ -14,7 +14,7 @@ from .lang import tr
 from .paths import WorkDir, write_atomic
 from .revision import prune_subs
 from .schemas import (ClipEdit, SubVoice, Moment, MomentList, Recipe, SchemaError, Span, SpeakerSpan, SubFix, SubtitleEdits,
-                      TextEdit, TrimEdit, WordEdit, load_json)
+                      TextEdit, TrimEdit, WordEdit, WordsEdit, load_json)
 from .subtitles import MATCH_TOL, Cue, censor_word, clip_words, subtitle_cues, word_at
 
 MIN_KEPT_SECONDS = 0.5  # a trim never leaves less than this of the edge's span
@@ -216,32 +216,37 @@ def _word_edit(edits: SubtitleEdits, cue: Cue, edit: WordEdit, language: str, wo
     return edits.model_copy(update={"voice": [v for v in edits.voice if not hit(v.at)]})  # reset: the voice too
 
 
-def _words(wd: WorkDir, moment_id: int, edit: WordEdit) -> Next:
+def _words(wd: WorkDir, moment_id: int, batch: list[WordEdit]) -> Next:
+    """Apply the word edits in order, each on the result of the one before; the subs file is written once, at the end,
+    so a refused edit leaves it as it was."""
     recipe = load_json(Recipe, wd.recipe(moment_id))
     path = wd.subs(moment_id)
     edits = load_json(SubtitleEdits, path) if path.exists() else SubtitleEdits(moment_id=moment_id)
     language = wd.language()
     words = clip_words(wd, recipe.spans)
-    try:
-        cues = subtitle_cues(words, edits, language=language)
-    except ValueError as e:
-        raise EditError(str(e)) from e
-    if edit.action in ("set_streamer", "set_content") and wd.meta("transcribe").get("source") == "voice":
-        raise EditError(tr("piste micro séparée : tous les mots sont ceux du streamer",
-                           "separate mic track: every word is the streamer's"))
-    target = word_at(words, edit.at)
-    cue = next((c for c in cues if target is not None and c.ats[0] == words[target].start), None)
-    if cue is None:
-        raise EditError(tr(f"aucun sous-titre ne commence à {edit.at:.2f} s", f"no subtitle starts at {edit.at:.2f} s"))
-    new = _word_edit(edits, cue, edit, language, words)
-    marked = list(edits.streamer)
-    marked += [a for a in cue.ats if a not in marked]
-    new = new.model_copy(update={"streamer": sorted(marked)})
-    try:
-        new = SubtitleEdits.model_validate(new.model_dump())
-        subtitle_cues(words, new, language=language)  # every entry must still point at a word of the clip
-    except (ValidationError, ValueError) as e:
-        raise EditError(str(e)) from e
+    mic_track = wd.meta("transcribe").get("source") == "voice"
+    new = edits
+    for edit in batch:
+        try:
+            cues = subtitle_cues(words, new, language=language)
+        except ValueError as e:
+            raise EditError(str(e)) from e
+        if edit.action in ("set_streamer", "set_content") and mic_track:
+            raise EditError(tr("piste micro séparée : tous les mots sont ceux du streamer",
+                               "separate mic track: every word is the streamer's"))
+        target = word_at(words, edit.at)
+        cue = next((c for c in cues if target is not None and c.ats[0] == words[target].start), None)
+        if cue is None:
+            raise EditError(tr(f"aucun sous-titre ne commence à {edit.at:.2f} s", f"no subtitle starts at {edit.at:.2f} s"))
+        new = _word_edit(new, cue, edit, language, words)
+        marked = list(new.streamer)
+        marked += [a for a in cue.ats if a not in marked]
+        new = new.model_copy(update={"streamer": sorted(marked)})
+        try:
+            new = SubtitleEdits.model_validate(new.model_dump())
+            subtitle_cues(words, new, language=language)  # every entry must still point at a word of the clip
+        except (ValidationError, ValueError) as e:
+            raise EditError(str(e)) from e
     write_atomic(path, _dump(new))
     return "render"
 
@@ -269,7 +274,9 @@ def apply_edit(wd: WorkDir, moment_id: int, edit: ClipEdit) -> Next:
         if isinstance(edit, TrimEdit):
             return _trim(wd, moment_id, edit)
         if isinstance(edit, WordEdit):
-            return _words(wd, moment_id, edit)
+            return _words(wd, moment_id, [edit])
+        if isinstance(edit, WordsEdit):
+            return _words(wd, moment_id, edit.edits)
         return _text(wd, moment_id, edit)
     except SchemaError as e:
         raise EditError(str(e)) from e

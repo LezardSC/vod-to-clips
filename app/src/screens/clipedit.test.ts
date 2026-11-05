@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Clip, type ClipEdit, type Cue } from "../api";
 import { t } from "../i18n";
-import { REFRESH, SHOWN, TRIM_DEBOUNCE_MS, subtitlesTab, textTab, trimTab } from "./clipedit";
+import { QUEUED, REFRESH, SHOWN, TRIM_DEBOUNCE_MS, subtitlesTab, textTab, trimTab } from "./clipedit";
 
 const mocked = vi.hoisted(() => ({ clipWords: vi.fn() }));
 vi.mock("../api", () => ({ api: mocked }));
@@ -43,7 +43,9 @@ describe("clip edit tabs", () => {
     press(pane, ".word:nth-child(1)");
     expect(pane.querySelector('button[data-action="set_streamer"]')).toBeNull();
     press(pane, 'button[data-action="set_content"]');
-    expect(apply).toHaveBeenCalledWith({ op: "word", at: 1, action: "set_content" });
+    expect(apply).not.toHaveBeenCalled(); // queued, not rendered
+    press(pane, ".queue-bar button:first-child");
+    expect(apply).toHaveBeenCalledWith({ op: "words", edits: [{ op: "word", at: 1, action: "set_content" }] });
     await vi.advanceTimersByTimeAsync(0);
     press(pane, ".word:nth-child(2)");
     expect(pane.querySelector('button[data-action="set_content"]')).toBeNull();
@@ -123,31 +125,70 @@ describe("clip edit tabs", () => {
     expect(apply).not.toHaveBeenCalled();
   });
 
-  it("word_box_actions_send_word_edits", async () => {
+  it("word_box_actions_queue_word_edits_until_apply", async () => {
     mocked.clipWords.mockResolvedValue({ cues: [cue(1.5, "hello"), cue(2.25, "word")] });
     const apply = vi.fn(async (_edit: ClipEdit) => true);
     const pane = subtitlesTab(clip(), apply);
+    const queued = vi.fn();
+    pane.addEventListener(QUEUED, queued);
     pane.dispatchEvent(new Event(SHOWN));
     await vi.advanceTimersByTimeAsync(0);
     expect(mocked.clipWords).toHaveBeenCalledWith(1);
     const words = pane.querySelectorAll<HTMLButtonElement>(".word");
     expect([...words].map((w) => w.textContent)).toEqual(["hello", "word"]);
+    const bar = pane.querySelector<HTMLElement>(".queue-bar")!;
+    expect(bar.hidden).toBe(true);
     words[1].click();
     const box = pane.querySelector<HTMLElement>(".word-box")!;
     expect(box.hidden).toBe(false);
     const fix = box.querySelector<HTMLButtonElement>('[data-action="fix"]')!;
     expect(fix.disabled).toBe(true); // nothing typed yet
+    // Only a word the streamer edited offers a reset.
+    expect(box.querySelector('[data-action="reset"]')).toBeNull();
     const input = box.querySelector("input")!;
     input.value = "world";
     input.dispatchEvent(new Event("input"));
     fix.click();
-    expect(apply).toHaveBeenLastCalledWith({ op: "word", at: 2.25, action: "fix", text: "world" });
+    expect(box.hidden).toBe(true);
+    expect(words[1].classList.contains("queued")).toBe(true);
+    expect(words[1].textContent).toBe("world");
+    expect(bar.hidden).toBe(false);
+    expect(queued).toHaveBeenCalledTimes(1);
+    words[0].click();
     press(box, '[data-action="censor"]');
-    expect(apply).toHaveBeenLastCalledWith({ op: "word", at: 2.25, action: "censor" });
-    press(box, '[data-action="add_after"]');
-    expect(apply).toHaveBeenLastCalledWith({ op: "word", at: 2.25, action: "add_after", text: "world" });
-    // Only a word the streamer edited offers a reset.
-    expect(box.querySelector('[data-action="reset"]')).toBeNull();
+    expect(queued).toHaveBeenCalledTimes(1); // only the first edit and the last discard announce
+    expect(pane.querySelector(".queue-bar button")!.textContent).toBe(t("applySubs", { n: 2 }));
+    expect(apply).not.toHaveBeenCalled();
+    press(pane, ".queue-bar button:first-child");
+    expect(apply).toHaveBeenCalledWith({
+      op: "words",
+      edits: [
+        { op: "word", at: 2.25, action: "fix", text: "world" },
+        { op: "word", at: 1.5, action: "censor" },
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bar.hidden).toBe(true);
+    expect(pane.classList.contains("queued")).toBe(false);
+    expect(queued).toHaveBeenCalledTimes(2);
+  });
+
+  it("failed_apply_keeps_the_queue_and_discard_empties_it", async () => {
+    mocked.clipWords.mockResolvedValue({ cues: [cue(1.5, "hello")] });
+    const apply = vi.fn(async (_edit: ClipEdit) => false);
+    const pane = subtitlesTab(clip(), apply);
+    pane.dispatchEvent(new Event(SHOWN));
+    await vi.advanceTimersByTimeAsync(0);
+    press(pane, ".word");
+    press(pane, '[data-action="drop"]');
+    press(pane, ".queue-bar button:first-child");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pane.querySelector<HTMLElement>(".queue-bar")!.hidden).toBe(false);
+    press(pane, ".queue-bar button:last-child");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pane.querySelector<HTMLElement>(".queue-bar")!.hidden).toBe(true);
+    expect(pane.querySelector(".word.queued")).toBeNull();
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
   it("uncensor_hidden_for_auto", async () => {
