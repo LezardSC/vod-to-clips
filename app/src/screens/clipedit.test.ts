@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Clip, type ClipEdit, type Cue } from "../api";
+import { t } from "../i18n";
 import { REFRESH, SHOWN, TRIM_DEBOUNCE_MS, subtitlesTab, textTab, trimTab } from "./clipedit";
 
 const mocked = vi.hoisted(() => ({ clipWords: vi.fn() }));
@@ -51,9 +52,27 @@ describe("clip edit tabs", () => {
     expect(pane.querySelector(".length")!.textContent).toBe("42.0 s");
     press(pane, 'button[data-edge="end"][data-step="0.5"]');
     expect(pane.querySelector(".length")!.textContent).toBe("42.0 s → 42.5 s");
-    // "+" on Start starts later: shorter.
-    press(pane, 'button[data-edge="start"][data-step="0.1"]');
+    press(pane, 'button[data-edge="start"][data-step="-0.1"]');
     expect(pane.querySelector(".length")!.textContent).toBe("42.0 s → 42.4 s");
+  });
+
+  it("trim_explains_its_buttons_above_them", () => {
+    const pane = trimTab(clip(), vi.fn(async (_edit: ClipEdit) => true));
+    const help = pane.firstElementChild!;
+    expect(help.textContent).toBe(t("trimHelp"));
+    expect(help.compareDocumentPosition(pane.querySelector("button")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("trim_minus_shortens_and_plus_lengthens_on_both_edges", () => {
+    const length = (edge: string, step: string) => {
+      const pane = trimTab(clip(), vi.fn(async (_edit: ClipEdit) => true));
+      press(pane, `button[data-edge="${edge}"][data-step="${step}"]`);
+      return pane.querySelector(".length")!.textContent;
+    };
+    expect(length("start", "-0.5")).toBe("42.0 s → 41.5 s");
+    expect(length("end", "-0.5")).toBe("42.0 s → 41.5 s");
+    expect(length("start", "0.5")).toBe("42.0 s → 42.5 s");
+    expect(length("end", "0.5")).toBe("42.0 s → 42.5 s");
   });
 
   it("trim_burst_on_both_edges_is_one_edit", async () => {
@@ -62,7 +81,8 @@ describe("clip edit tabs", () => {
     press(pane, 'button[data-edge="start"][data-step="-0.5"]');
     press(pane, 'button[data-edge="end"][data-step="0.1"]');
     await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
-    expect(apply.mock.calls.map((c) => c[0])).toEqual([{ op: "trim", start: -0.5, end: 0.1 }]);
+    // The edit moves the edges on the timeline: a start 0.5 s later is what shortens by 0.5 s.
+    expect(apply.mock.calls.map((c) => c[0])).toEqual([{ op: "trim", start: 0.5, end: 0.1 }]);
   });
 
   it("trim_clicks_that_cancel_out_leave_nothing_pending", async () => {

@@ -265,7 +265,7 @@ describe("validate screen", () => {
     it("a_refused_trim_shows_the_error_and_unlocks_the_card", async () => {
       mocked.trimMoment.mockRejectedValue("the start cannot go that close to the end of the moment");
       const { root, click, send } = setup();
-      click("start", "0.5");
+      click("start", "-0.5");
       await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
       expect(root.querySelector(".card-error")?.textContent).toContain("cannot go that close");
       expect(root.querySelector<HTMLElement>(".card-error")!.hidden).toBe(false);
@@ -279,7 +279,7 @@ describe("validate screen", () => {
       click("start", "-0.5");
       click("end", "0.1");
       await vi.advanceTimersByTimeAsync(TRIM_DEBOUNCE_MS);
-      expect(mocked.trimMoment.mock.calls).toEqual([[1, -0.5, 0.1]]);
+      expect(mocked.trimMoment.mock.calls).toEqual([[1, 0.5, 0.1]]);
     });
 
     it("the_video_is_released_while_its_file_is_made_again", async () => {

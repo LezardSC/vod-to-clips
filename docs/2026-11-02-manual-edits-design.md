@@ -67,8 +67,8 @@ Chosen by the streamer on 2026-11-02 (layout "B", with tabs), replacing today's 
 
 - **Tabs** switch what is shown, never what is stored: every tab keeps its state per clip (text being typed, the
   selected word) until it is applied, sent or cancelled. The streamer's explicit requirement.
-- **Trim**: two rows, *Start* and *End*, each with `−0.5  −0.1  +0.1  +0.5` buttons (seconds). "+" on Start means the
-  clip starts later (shorter); "+" on End means it ends later (longer). The new length shows immediately
+- **Trim**: two rows, *Start* and *End*, each with `−0.5  −0.1  +0.1  +0.5` buttons (seconds). On both rows "−" makes
+  the clip shorter and "+" longer: "−" on Start means it starts later, "−" on End that it ends earlier. A sentence above the buttons says so (the validation screen has no tab name to explain them). The new length shows immediately
   ("42.0 s → 42.5 s"). The render starts about **1 s after the last click** (debounce), once for the whole burst.
   *(Step sizes and the debounce are my calls; the streamer agreed.)*
 - **Subtitles**: the words the clip shows, in order, **as they are rendered** (after the agent's and the streamer's

@@ -45,6 +45,7 @@ export function trimTab(clip: Pick<Clip, "duration">, apply: Apply): HTMLElement
   let waiting = false;
   const length = el("p", "length");
   const buttons: HTMLButtonElement[] = [];
+  pane.append(el("p", "note", t("trimHelp")));
 
   const preview = () => {
     // A burst waiting for its render counts as an edit under way (the screen keeps the round's send disabled).
@@ -68,8 +69,10 @@ export function trimTab(clip: Pick<Clip, "duration">, apply: Apply): HTMLElement
     row.append(el("span", "label", t(edge === "start" ? "trimStart" : "trimEnd")));
     for (const step of TRIM_STEPS) {
       const b = button(`${step > 0 ? "+" : "−"}${Math.abs(step)}`, () => {
+        // "−" shortens on both edges: a shorter clip starts later, so Start moves against the sign.
+        const move = edge === "start" ? -step : step;
         // Rounded: +0.1 five times then -0.5 is no change, not 1e-16 of one.
-        pending[edge] = Math.round((pending[edge] + step) * 100) / 100;
+        pending[edge] = Math.round((pending[edge] + move) * 100) / 100;
         clearTimeout(timer);
         timer = pending.start || pending.end ? setTimeout(() => void flush(), TRIM_DEBOUNCE_MS) : undefined;
         preview();
