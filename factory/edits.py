@@ -13,7 +13,7 @@ from .config import MAX_CLIP_SECONDS, MAX_MOMENT_SECONDS
 from .lang import tr
 from .paths import WorkDir, write_atomic
 from .revision import prune_subs
-from .schemas import (ClipEdit, Moment, MomentList, Recipe, SchemaError, Span, SpeakerSpan, SubFix, SubtitleEdits,
+from .schemas import (ClipEdit, SubVoice, Moment, MomentList, Recipe, SchemaError, Span, SpeakerSpan, SubFix, SubtitleEdits,
                       TextEdit, TrimEdit, WordEdit, load_json)
 from .subtitles import MATCH_TOL, Cue, censor_word, clip_words, subtitle_cues, word_at
 
@@ -176,6 +176,13 @@ def _word_edit(edits: SubtitleEdits, cue: Cue, edit: WordEdit, language: str, wo
         raise EditError(tr("il faut un texte pour ce mot", "this word needs a text"))
     if cue.state == "dropped" and action in ("fix", "censor", "uncensor", "add_after", "add_before"):
         raise EditError(tr("ce mot est supprimé : le rétablir d'abord", "this word is removed: restore it first"))
+    if action in ("set_streamer", "set_content"):
+        if cue.state == "dropped":
+            raise EditError(tr("ce mot est supprimé : le rétablir d'abord", "this word is removed: restore it first"))
+        hit = _on_words(words, cue.ats)
+        voice = "streamer" if action == "set_streamer" else "content"
+        kept = [v for v in edits.voice if not hit(v.at)]
+        return edits.model_copy(update={"voice": [*kept, *(SubVoice(at=a, voice=voice) for a in cue.ats)]})
     if action == "fix":
         return _show(edits, cue, text, words)
     if action == "add_after":
@@ -202,8 +209,11 @@ def _word_edit(edits: SubtitleEdits, cue: Cue, edit: WordEdit, language: str, wo
         cleared = _clear(edits, cue.ats, words)
         return cleared.model_copy(update={"drop": [*cleared.drop, *cue.ats]})
     if any(word_at(words, f.at) == word_at(words, cue.ats[0]) for f in edits.fixes):  # reset a fix with the words it swallowed
-        return _clear(edits, _fix_span(words, language, cue), words)
-    return _clear(edits, cue.ats, words)  # reset
+        edits = _clear(edits, _fix_span(words, language, cue), words)
+    else:
+        edits = _clear(edits, cue.ats, words)
+    hit = _on_words(words, cue.ats)
+    return edits.model_copy(update={"voice": [v for v in edits.voice if not hit(v.at)]})  # reset: the voice too
 
 
 def _words(wd: WorkDir, moment_id: int, edit: WordEdit) -> Next:
@@ -216,6 +226,9 @@ def _words(wd: WorkDir, moment_id: int, edit: WordEdit) -> Next:
         cues = subtitle_cues(words, edits, language=language)
     except ValueError as e:
         raise EditError(str(e)) from e
+    if edit.action in ("set_streamer", "set_content") and wd.meta("transcribe").get("source") == "voice":
+        raise EditError(tr("piste micro séparée : tous les mots sont ceux du streamer",
+                           "separate mic track: every word is the streamer's"))
     target = word_at(words, edit.at)
     cue = next((c for c in cues if target is not None and c.ats[0] == words[target].start), None)
     if cue is None:

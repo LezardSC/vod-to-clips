@@ -103,8 +103,9 @@ def prune_subs(wd: WorkDir, moment_id: int) -> list[str]:
     fixes = [f for f in edits.fixes if shown(f.at) or removed.append(f'fix {f.at:.2f} "{f.text}" removed')]
     censor = [a for a in edits.censor if shown(a) or removed.append(f"censor {a:.2f} removed")]
     drop = [a for a in edits.drop if shown(a) or removed.append(f"drop {a:.2f} removed")]
+    voice = [v for v in edits.voice if shown(v.at) or removed.append(f"voice {v.at:.2f} removed")]
     streamer = [a for a in edits.streamer if shown(a)]  # a marker, not an edit: dropped silently with its word
     if removed or streamer != edits.streamer:
-        update = {"fixes": fixes, "censor": censor, "drop": drop, "streamer": streamer}
+        update = {"fixes": fixes, "censor": censor, "drop": drop, "voice": voice, "streamer": streamer}
         path.write_text(edits.model_copy(update=update).model_dump_json(indent=2), encoding="utf-8")
     return removed

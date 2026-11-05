@@ -17,12 +17,13 @@ const clip = (over: Partial<Clip> = {}): Clip => ({
   undo: 0,
   ...over,
 });
-const cue = (at: number, text: string, state: Cue["state"] = "plain", streamer = false): Cue => ({
+const cue = (at: number, text: string, state: Cue["state"] = "plain", streamer = false, voice: Cue["voice"] = "streamer"): Cue => ({
   ats: [at],
   text,
   whisper: text,
   state,
   streamer,
+  voice,
 });
 const press = (pane: HTMLElement, selector: string) => pane.querySelector<HTMLButtonElement>(selector)!.click();
 
@@ -31,6 +32,31 @@ describe("clip edit tabs", () => {
   afterEach(() => {
     vi.useRealTimers();
     mocked.clipWords.mockReset();
+  });
+
+  it("word_box_switches_the_voice_to_the_other_one", async () => {
+    mocked.clipWords.mockResolvedValue({ voices: true, cues: [cue(1, "hello"), cue(2, "bye", "plain", true, "content")] });
+    const apply = vi.fn(async (_edit: ClipEdit) => true);
+    const pane = subtitlesTab(clip(), apply);
+    pane.dispatchEvent(new Event(SHOWN));
+    await vi.advanceTimersByTimeAsync(0);
+    press(pane, ".word:nth-child(1)");
+    expect(pane.querySelector('button[data-action="set_streamer"]')).toBeNull();
+    press(pane, 'button[data-action="set_content"]');
+    expect(apply).toHaveBeenCalledWith({ op: "word", at: 1, action: "set_content" });
+    await vi.advanceTimersByTimeAsync(0);
+    press(pane, ".word:nth-child(2)");
+    expect(pane.querySelector('button[data-action="set_content"]')).toBeNull();
+    expect(pane.querySelector('button[data-action="set_streamer"]')).not.toBeNull();
+  });
+
+  it("word_box_has_no_voice_switch_with_a_mic_track", async () => {
+    mocked.clipWords.mockResolvedValue({ voices: false, cues: [cue(1, "hello")] });
+    const pane = subtitlesTab(clip(), vi.fn(async (_edit: ClipEdit) => true));
+    pane.dispatchEvent(new Event(SHOWN));
+    await vi.advanceTimersByTimeAsync(0);
+    press(pane, ".word");
+    expect(pane.querySelector('button[data-action="set_content"]')).toBeNull();
   });
 
   it("trim_clicks_debounce_into_one_edit", async () => {

@@ -94,7 +94,7 @@ export function trimTab(clip: Pick<Clip, "duration">, apply: Apply): HTMLElement
 }
 
 /** The actions the word box offers for `cue`, in order. */
-function wordActions(cue: Cue): { action: WordAction; label: Key; text?: boolean }[] {
+function wordActions(cue: Cue, voices: boolean): { action: WordAction; label: Key; text?: boolean }[] {
   if (cue.state === "dropped") return [{ action: "reset", label: "wordRestore" }];
   const censored = cue.state === "censored" || (cue.state === "fixed" && cue.text.includes("*"));
   return [
@@ -105,6 +105,14 @@ function wordActions(cue: Cue): { action: WordAction; label: Key; text?: boolean
     { action: "drop", label: "wordRemove" },
     { action: "add_before", label: "wordAddBefore", text: true },
     { action: "add_after", label: "wordAddAfter", text: true },
+    // Switches the highlight colour; hidden with a separate mic track (every word is the streamer's).
+    ...(voices
+      ? [
+          cue.voice === "streamer"
+            ? { action: "set_content" as const, label: "wordSetContent" as const }
+            : { action: "set_streamer" as const, label: "wordSetStreamer" as const },
+        ]
+      : []),
     ...(cue.streamer ? [{ action: "reset" as const, label: "wordReset" as const }] : []),
   ];
 }
@@ -130,6 +138,8 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
   let loads = 0;
   /** The word whose box is open (its first transcript start), kept across reloads while the word is still shown. */
   let selected: number | null = null;
+  /** False with a separate mic track: every word is the streamer's, the voice cannot be switched. */
+  let voices = true;
 
   const sync = () => {
     for (const control of pane.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input"))
@@ -154,7 +164,7 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
     input.placeholder = cue.text.trim();
     input.value = typed;
     input.addEventListener("input", sync);
-    const actions = wordActions(cue).map(({ action, label, text }) => {
+    const actions = wordActions(cue, voices).map(({ action, label, text }) => {
       const b = button(t(label), () => {
         const typed = input.value.trim();
         // Applied: the box has done its job (the render reloads the words).
@@ -177,8 +187,9 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
     const load = ++loads;
     sync();
     api.clipWords(clip.id).then(
-      ({ cues }) => {
+      ({ cues, voices: canSwitch }) => {
         if (load !== loads) return;
+        voices = canSwitch !== false;
         loading = false;
         failed.hidden = true;
         const typed = box.querySelector("input")?.value ?? "";
@@ -187,7 +198,7 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
         words.replaceChildren(
           ...cues.map((cue) => {
             const word = button(cue.text.trim() || cue.whisper.trim(), () => open(cue, word));
-            word.className = `word ${cue.state}${cue.streamer ? " streamer" : ""}`;
+            word.className = `word ${cue.state}${cue.streamer ? " streamer" : ""}${cue.voice === "content" ? " content-voice" : ""}`;
             if (cue.whisper.trim() !== cue.text.trim()) word.title = cue.whisper.trim();
             return word;
           }),

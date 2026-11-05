@@ -33,4 +33,5 @@ def test_subs_json_output(wd, tmp_path, capsys):
     write_recipe(wd)
     assert main(["subs", str(wd.vod), "1", "--json"], work_root=tmp_path / "work") == 0
     cues = json.loads(capsys.readouterr().out)["cues"]
-    assert cues[0] == {"ats": [2.0], "text": "salut", "whisper": "salut", "state": "plain", "streamer": False}
+    assert cues[0] == {"ats": [2.0], "text": "salut", "whisper": "salut", "state": "plain", "streamer": False,
+                       "voice": "streamer"}

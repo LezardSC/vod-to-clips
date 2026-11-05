@@ -146,7 +146,7 @@ describe("review screen", () => {
 
     it("tab_switch_keeps_agent_text_and_word_box", async () => {
       mocked.clipWords.mockResolvedValueOnce({
-        cues: [{ ats: [1], text: "hello", whisper: "hello", state: "plain", streamer: false }],
+        cues: [{ ats: [1], text: "hello", whisper: "hello", state: "plain", streamer: false, voice: "streamer" }],
       });
       const { root } = mount([clip(1)]);
       tab(root, 1, "agent").click();
@@ -282,7 +282,7 @@ describe("review screen", () => {
 
     it("agent_round_reloads_only_changed_clips_once_unlocked", async () => {
       mocked.clipWords.mockResolvedValue({
-        cues: [{ ats: [1], text: "hello", whisper: "hello", state: "plain", streamer: false }],
+        cues: [{ ats: [1], text: "hello", whisper: "hello", state: "plain", streamer: false, voice: "streamer" }],
       });
       const { root, view, sendButton } = mount([clip(1), clip(2)]);
       for (const id of [1, 2]) {

@@ -334,3 +334,15 @@ def test_cues_streamer_flag():
 def test_cues_ignore_streamer_mark_on_a_word_no_longer_shown():
     edits = SubtitleEdits(moment_id=1, streamer=[0.2, 2.5])  # 0.2 s was trimmed away before the fix of prune_subs
     assert [c.streamer for c in subtitle_cues(_four(), edits, language="fr")] == [False, True, False, False]
+
+
+def test_hand_set_voice_beats_the_speaker_labels(tmp_path):
+    from factory.schemas import SubVoice
+    speakers = [SpeakerSpan(start=0, end=10, speaker="streamer")]
+    edits = SubtitleEdits(moment_id=1, voice=[SubVoice(at=6, voice="content")])
+    words = words_at([1, 6])
+    ass = build_ass(words, speakers, [Span(start=0, end=10)], tmp_path / "s.ass", edits, language="fr").read_text(encoding="utf-8")
+    assert _ass_color(config.SUB_HIGHLIGHT_CONTENT) in next(line for line in ass.splitlines() if "w6" in line)
+    assert _ass_color(config.SUB_HIGHLIGHT) in next(line for line in ass.splitlines() if "w1" in line)
+    cues = subtitle_cues(words, edits, language="fr", speakers=speakers)
+    assert [c.voice for c in cues] == ["streamer", "content"]

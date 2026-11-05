@@ -31,8 +31,19 @@ export type Cue = {
   whisper: string;
   state: "plain" | "fixed" | "censored" | "auto" | "dropped";
   streamer: boolean;
+  /** Whose highlight the word gets: set by hand, else from the moment's speaker labels. */
+  voice: "streamer" | "content";
 };
-export type WordAction = "fix" | "censor" | "uncensor" | "drop" | "add_after" | "add_before" | "reset";
+export type WordAction =
+  | "fix"
+  | "censor"
+  | "uncensor"
+  | "drop"
+  | "add_after"
+  | "add_before"
+  | "reset"
+  | "set_streamer"
+  | "set_content";
 /** A manual edit of a clip (`factory edit`). */
 export type ClipEdit =
   | { op: "trim"; start: number; end: number }
@@ -56,7 +67,7 @@ export const realApi = {
   setPrefs: (json: string) => invoke<void>("set_prefs", { json }),
   openOutput: () => invoke<void>("open_output"),
   clipWords: (id: number) =>
-    invoke<string>("clip_words", { id }).then((json) => JSON.parse(json) as { cues: Cue[] }),
+    invoke<string>("clip_words", { id }).then((json) => JSON.parse(json) as { cues: Cue[]; voices: boolean }),
   editClip: (id: number, edit: ClipEdit) =>
     invoke<string>("edit_clip", { id, edit: JSON.stringify(edit) }).then((json) => JSON.parse(json) as Clip),
   /** Moves a proposed moment's start and end (validation screen): its new data, preview and still. */

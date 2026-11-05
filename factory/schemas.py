@@ -168,11 +168,17 @@ class SubFix(_M):
     text: str = Field(min_length=1)
 
 
+class SubVoice(_M):
+    at: float  # start time (VOD seconds) of the transcript word
+    voice: Literal["streamer", "content"]  # whose voice the word is, whatever the moment's speaker labels say
+
+
 class SubtitleEdits(_M):
     moment_id: int
     fixes: list[SubFix] = []
     censor: list[float] = []  # start times of words to censor
     drop: list[float] = []  # start times of words to remove (merged into a neighbouring fix)
+    voice: list[SubVoice] = []  # words whose speaker (streamer / content, so the highlight colour) was set by hand
     streamer: list[float] = []  # start times of words the streamer edited by hand (any action, clearing included); the renderer ignores it
 
 
@@ -185,7 +191,7 @@ class TrimEdit(_M):
 class WordEdit(_M):
     op: Literal["word"]
     at: float  # first start of the cue the edit applies to
-    action: Literal["fix", "censor", "uncensor", "drop", "add_after", "add_before", "reset"]
+    action: Literal["fix", "censor", "uncensor", "drop", "add_after", "add_before", "reset", "set_streamer", "set_content"]
     text: str | None = None  # required for fix / add_after / add_before
 
 
