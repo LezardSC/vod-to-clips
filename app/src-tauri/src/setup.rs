@@ -1,6 +1,7 @@
 //! First launch: copy the bundled project, download ffmpeg and TwitchDownloaderCLI, sync
 //! the Python env. Each step is done only once its marker exists; the marker is written
-//! after verification and holds a stamp, so a new pinned version reruns the step.
+//! after verification and holds a stamp, so a new pinned version or a changed bundle reruns
+//! the step.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -123,13 +124,23 @@ pub fn tools(data_dir: &Path, manifest: &Manifest) -> Tools {
 }
 
 /// Steps still to run, in order. `gpu` decides which Python env counts as done.
-pub fn missing_steps(data_dir: &Path, manifest: &Manifest, gpu: bool) -> Vec<SetupStep> {
+pub fn missing_steps(
+    data_dir: &Path,
+    resources: &Path,
+    manifest: &Manifest,
+    gpu: bool,
+) -> Vec<SetupStep> {
     let mut missing: Vec<SetupStep> = STEPS
         .into_iter()
         .filter(|&step| step != SetupStep::DownloadFfmpeg || manifest.ffmpeg.is_some())
         .filter(|&step| {
             let marker = std::fs::read_to_string(marker(data_dir, step));
-            marker.ok().as_deref() != Some(&stamp(data_dir, manifest, gpu, step))
+            let Ok(marker) = marker else { return true };
+            // Nothing bundled (`tauri dev`): the version is all there is to compare.
+            if step == SetupStep::CopyProject && bundle_hash(resources).is_none() {
+                return marker.split(' ').next() != Some(env!("CARGO_PKG_VERSION"));
+            }
+            marker != stamp(data_dir, resources, manifest, gpu, step)
         })
         .collect();
     // A fresh copy of the project may bring a new lockfile.
@@ -144,9 +155,19 @@ fn marker(data_dir: &Path, step: SetupStep) -> PathBuf {
     data_dir.join("setup").join(format!("{}.done", step.key()))
 }
 
-fn stamp(data_dir: &Path, manifest: &Manifest, gpu: bool, step: SetupStep) -> String {
+fn stamp(
+    data_dir: &Path,
+    resources: &Path,
+    manifest: &Manifest,
+    gpu: bool,
+    step: SetupStep,
+) -> String {
     match step {
-        SetupStep::CopyProject => env!("CARGO_PKG_VERSION").to_owned(),
+        SetupStep::CopyProject => format!(
+            "{} {}",
+            env!("CARGO_PKG_VERSION"),
+            bundle_hash(resources).unwrap_or_default()
+        ),
         SetupStep::DownloadFfmpeg => manifest
             .ffmpeg
             .as_ref()
@@ -161,15 +182,46 @@ fn stamp(data_dir: &Path, manifest: &Manifest, gpu: bool, step: SetupStep) -> St
     }
 }
 
+/// Hash of everything `copy_project` copies, `None` when some of it is not there.
+fn bundle_hash(resources: &Path) -> Option<String> {
+    let mut hasher = Sha256::new();
+    for entry in PROJECT_ENTRIES.into_iter().chain([UV]) {
+        hash_tree(&resources.join(entry), Path::new(entry), &mut hasher)?;
+    }
+    Some(to_hex(&hasher.finalize()))
+}
+
+fn hash_tree(src: &Path, name: &Path, hasher: &mut Sha256) -> Option<()> {
+    if src.is_dir() {
+        let mut entries = std::fs::read_dir(src)
+            .ok()?
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        entries.sort();
+        for entry in entries.iter().filter(|e| *e != "__pycache__") {
+            hash_tree(&src.join(entry), &name.join(entry), hasher)?;
+        }
+    } else {
+        let bytes = std::fs::read(src).ok()?;
+        hasher.update(name.to_string_lossy().as_bytes());
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+    }
+    Some(())
+}
+
 fn write_marker(
     data_dir: &Path,
+    resources: &Path,
     manifest: &Manifest,
     gpu: bool,
     step: SetupStep,
 ) -> Result<(), SetupError> {
     let path = marker(data_dir, step);
     create_dir(path.parent().expect("marker has a parent"))?;
-    std::fs::write(&path, stamp(data_dir, manifest, gpu, step)).map_err(|e| write_error(&path, e))
+    std::fs::write(&path, stamp(data_dir, resources, manifest, gpu, step))
+        .map_err(|e| write_error(&path, e))
 }
 
 /// `nvidia-smi -L` exits 0 and lists a GPU.
@@ -310,7 +362,7 @@ pub fn run(
     progress: impl Fn(SetupStep, f32),
 ) -> Result<Tools, SetupError> {
     let tools = tools(data_dir, manifest);
-    for step in missing_steps(data_dir, manifest, gpu) {
+    for step in missing_steps(data_dir, resources, manifest, gpu) {
         progress(step, 0.0);
         match step {
             SetupStep::CopyProject => copy_project(resources, &tools)?,
@@ -328,7 +380,7 @@ pub fn run(
             }
             SetupStep::SyncPython => sync_python(&tools, gpu)?,
         }
-        write_marker(data_dir, manifest, gpu, step)?;
+        write_marker(data_dir, resources, manifest, gpu, step)?;
         progress(step, 1.0);
     }
     Ok(tools)
@@ -667,7 +719,7 @@ mod tests {
         let mut m = Manifest::parse(TOOLS, "windows");
         m.ffmpeg = None;
         assert_eq!(
-            missing_steps(data.path(), &m, false),
+            missing_steps(data.path(), data.path(), &m, false),
             [
                 SetupStep::CopyProject,
                 SetupStep::DownloadTwitchDownloader,
@@ -711,7 +763,12 @@ mod tests {
     fn missing_steps_all_when_empty_dir() {
         let data = tempfile::tempdir().unwrap();
         assert_eq!(
-            missing_steps(data.path(), &Manifest::parse(TOOLS, "windows"), false),
+            missing_steps(
+                data.path(),
+                data.path(),
+                &Manifest::parse(TOOLS, "windows"),
+                false
+            ),
             [
                 SetupStep::CopyProject,
                 SetupStep::DownloadFfmpeg,
@@ -822,7 +879,7 @@ mod tests {
         let err = run(data.path(), res.path(), &manifest, false, |_, _| {}).unwrap_err();
         assert!(err.0.contains("corrupt"), "{err}");
         assert_eq!(
-            missing_steps(data.path(), &manifest, false),
+            missing_steps(data.path(), res.path(), &manifest, false),
             [
                 SetupStep::DownloadFfmpeg,
                 SetupStep::DownloadTwitchDownloader,
@@ -905,17 +962,71 @@ mod tests {
         ] {
             assert!(steps.contains(&(step, 1.0)), "{step:?} not finished");
         }
-        assert!(missing_steps(data.path(), &manifest, true).is_empty());
+        assert!(missing_steps(data.path(), res.path(), &manifest, true).is_empty());
         // CPU and GPU envs differ: switching reruns only the sync.
         assert_eq!(
-            missing_steps(data.path(), &manifest, false),
+            missing_steps(data.path(), res.path(), &manifest, false),
             [SetupStep::SyncPython]
         );
         // A new lockfile in a new app version reruns the sync too.
         std::fs::write(project.join("uv.lock"), "lock v2").unwrap();
         assert_eq!(
-            missing_steps(data.path(), &manifest, true),
+            missing_steps(data.path(), res.path(), &manifest, true),
             [SetupStep::SyncPython]
+        );
+    }
+
+    /// A same-version build (a test install) must not keep running the previous Python.
+    #[cfg(unix)]
+    #[test]
+    fn changed_bundle_refreshes_the_project() {
+        let res = resources();
+        let data = tempfile::tempdir().unwrap();
+        let manifest = manifest_served(&zip_with(&[
+            ("ff/bin/ffmpeg.exe", b"ffmpeg"),
+            ("ff/bin/ffprobe.exe", b"ffprobe"),
+        ]));
+        let tools = run(data.path(), res.path(), &manifest, false, |_, _| {}).unwrap();
+        let project = &tools.project_dir;
+        std::fs::create_dir(project.join("work")).unwrap();
+        std::fs::write(project.join("work/cache"), "keep").unwrap();
+
+        // The same bundle, apart from bytecode that is never copied: nothing to do.
+        std::fs::write(res.path().join("factory/__pycache__/y.pyc"), "").unwrap();
+        assert_eq!(missing_steps(data.path(), res.path(), &manifest, false), []);
+
+        std::fs::write(res.path().join("factory/cli.py"), "new").unwrap();
+        assert_eq!(
+            missing_steps(data.path(), res.path(), &manifest, false),
+            [SetupStep::CopyProject, SetupStep::SyncPython]
+        );
+        run(data.path(), res.path(), &manifest, false, |_, _| {}).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(project.join("factory/cli.py")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.join("work/cache")).unwrap(),
+            "keep"
+        );
+        assert_eq!(missing_steps(data.path(), res.path(), &manifest, false), []);
+    }
+
+    /// `tauri dev` bundles nothing and shares the installed app's data dir.
+    #[cfg(unix)]
+    #[test]
+    fn run_without_a_bundle_keeps_the_copied_project() {
+        let res = resources();
+        let data = tempfile::tempdir().unwrap();
+        let manifest = manifest_served(&zip_with(&[
+            ("ff/bin/ffmpeg.exe", b"ffmpeg"),
+            ("ff/bin/ffprobe.exe", b"ffprobe"),
+        ]));
+        run(data.path(), res.path(), &manifest, false, |_, _| {}).unwrap();
+        let nothing = tempfile::tempdir().unwrap();
+        assert_eq!(
+            missing_steps(data.path(), nothing.path(), &manifest, false),
+            []
         );
     }
 }
