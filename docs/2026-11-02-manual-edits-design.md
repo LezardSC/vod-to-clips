@@ -75,7 +75,7 @@ Chosen by the streamer on 2026-11-02 (layout "B", with tabs), replacing today's 
   fixes, censoring and glued elisions), each word clickable; fixed words and censored words are marked (e.g. green and
   red). Clicking a word opens a small box: **retype** it, **censor** it (or uncensor a word censored by hand or by the
   agent; the automatic list in `CENSOR_PATTERNS` cannot be undone this way), **remove** it, or **add a word after**
-  it. An *add before* on the first word covers the start. Applying the box renders.
+  it. An *add before* on the first word covers the start. Applying the box **queues** the edit (the word is marked, nothing renders): "Apply subtitle changes (N)" sends the whole queue as one `{"op":"words","edits":[…]}` edit (applied in order, subs file written once, one render, one undo step; any refused edit refuses the batch), "Discard" drops it. While edits are queued the card's other edits, Undo, Send and Finished are disabled (#28).
 - **Text** *(my call, agreed)*: hook text (re-renders the video), post title and description (no re-render:
   `factory retitle`, as today).
 - **Ask the agent**: today's textarea, unchanged; the round's "Send changes" button and the note field stay at the

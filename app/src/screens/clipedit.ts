@@ -20,6 +20,8 @@ export const SHOWN = "tab-shown";
 export const REFRESH = "tab-refresh";
 /** Sent (bubbling) by the Trim tab when a burst of clicks starts or stops waiting for its render (class `pending`). */
 export const PENDING = "trim-pending";
+/** Sent (bubbling) by the Subtitles tab when its queue of word edits gains or loses its first edit (class `queued`). */
+export const QUEUED = "subs-queued";
 
 export const seconds = (s: number) => `${s.toFixed(1)} s`;
 
@@ -28,7 +30,10 @@ export const seconds = (s: number) => `${s.toFixed(1)} s`;
  * clicks waits for its render (class `trimming`: only the Trim tab stays usable, so the burst is never dropped).
  */
 const locked = (node: Element) =>
-  node.closest(".locked") !== null || (!node.classList.contains("trim") && node.closest(".trimming") !== null);
+  node.closest(".locked") !== null ||
+  (!node.classList.contains("trim") && node.closest(".trimming") !== null) ||
+  // Queued subtitle changes: only the Subtitles tab (to apply or discard them) stays usable.
+  (!node.classList.contains("subtitles") && node.closest(".queued") !== null);
 
 function button(label: string, onClick: () => void): HTMLButtonElement {
   const b = el("button", undefined, label);
@@ -128,6 +133,19 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
   const note = el("p", "note");
   note.hidden = true;
   pane.append(note);
+  /** Word edits waiting for "Apply": sent together, in this order, as one edit (one render, one undo step). */
+  let queue: { op: "word"; at: number; action: WordAction; text?: string }[] = [];
+  const bar = el("div", "queue-bar");
+  bar.hidden = true;
+  const applyQueue = button("", () => {
+    const edits = queue;
+    void apply({ op: "words", edits }).then((ok) => {
+      if (ok && queue === edits) clearQueue(); // on an error the queue stays, to be corrected or discarded
+    });
+  });
+  const discard = button(t("discardSubs"), () => clearQueue());
+  bar.append(applyQueue, discard);
+  pane.append(bar);
   /**
    * The words shown are out of date (never loaded, or the clip changed since): they are loaded again once the tab is
    * shown and the card takes edits (an agent round still runs while its new clips arrive), and are not clickable
@@ -141,6 +159,30 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
   /** False with a separate mic track: every word is the streamer's, the voice cannot be switched. */
   let voices = true;
 
+  const showQueue = () => {
+    const was = pane.classList.contains("queued");
+    pane.classList.toggle("queued", queue.length > 0);
+    bar.hidden = queue.length === 0;
+    applyQueue.textContent = t("applySubs", { n: queue.length });
+    for (const word of words.querySelectorAll<HTMLButtonElement>(".word")) {
+      const mine = queue.filter((e) => Math.abs(e.at - Number(word.dataset.at)) < 0.001);
+      word.classList.toggle("queued", mine.length > 0);
+      const fixes = mine.filter((e) => e.action === "fix");
+      const fix = fixes[fixes.length - 1];
+      if (fix?.text) word.textContent = fix.text;
+    }
+    if (was !== (queue.length > 0)) pane.dispatchEvent(new Event(QUEUED, { bubbles: true }));
+  };
+  const clearQueue = () => {
+    queue = [];
+    // The words are drawn again from the clip as it is.
+    stale = true;
+    loads++;
+    loading = false;
+    showQueue();
+    sync();
+    loadIfDue();
+  };
   const sync = () => {
     for (const control of pane.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input"))
       control.disabled = locked(pane);
@@ -167,10 +209,11 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
     const actions = wordActions(cue, voices).map(({ action, label, text }) => {
       const b = button(t(label), () => {
         const typed = input.value.trim();
-        // Applied: the box has done its job (the render reloads the words).
-        void apply({ op: "word", at: cue.ats[0], action, ...(text ? { text: typed } : {}) }).then((ok) => {
-          if (ok && selected === cue.ats[0]) close();
-        });
+        // Queued, nothing renders yet: the box has done its job.
+        queue = [...queue, { op: "word", at: cue.ats[0], action, ...(text ? { text: typed } : {}) }];
+        close();
+        showQueue();
+        sync();
       });
       b.dataset.action = action;
       if (text) b.dataset.text = "";
@@ -198,11 +241,13 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
         words.replaceChildren(
           ...cues.map((cue) => {
             const word = button(cue.text.trim() || cue.whisper.trim(), () => open(cue, word));
+            word.dataset.at = String(cue.ats[0]);
             word.className = `word ${cue.state}${cue.streamer ? " streamer" : ""}${cue.voice === "content" ? " content-voice" : ""}`;
             if (cue.whisper.trim() !== cue.text.trim()) word.title = cue.whisper.trim();
             return word;
           }),
         );
+        showQueue();
         // The open box stays on its word, with what was typed; a word the clip no longer shows closes it.
         if (keep !== null) {
           const index = cues.findIndex((c) => Math.abs(c.ats[0] - keep) < 0.001);
@@ -230,6 +275,8 @@ export function subtitlesTab(clip: Clip, apply: Apply): HTMLElement {
   pane.addEventListener(SHOWN, loadIfDue);
   pane.addEventListener(REFRESH, (e) => {
     if ((e as CustomEvent<{ clip: boolean }>).detail?.clip) {
+      queue = []; // written for the clip as it was
+      showQueue();
       stale = true;
       loads++; // an answer for the clip as it was is no longer wanted
       loading = false;
