@@ -98,6 +98,7 @@ Every edit goes through the factory (Python): the app never writes the JSON itse
 | End ±Δ | `spans[-1].end` in the recipe, `end` in `moments.json` if that span overlaps the moment's window | yes |
 | Retype a word | `fixes` in `subs/<id>.json` (`at` = the word's start) | yes |
 | Censor / uncensor | `censor` in `subs/<id>.json` | yes |
+| Streamer / media voice of a word (highlight colour, issue #27) | `voice` in `subs/<id>.json` (`{at, voice}`), wins over the moment's speaker labels; refused with a mic track | yes |
 | Remove a word | `drop` in `subs/<id>.json` | yes |
 | Add a word after W | a fix on W whose text is `"W new"` (before the first word: a fix `"new W"`) | yes |
 | Hook text | `hook` in the recipe | yes |

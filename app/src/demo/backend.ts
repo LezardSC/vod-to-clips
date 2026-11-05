@@ -36,6 +36,7 @@ const DEMO_CUES: Cue[] = DEMO_WORDS.map((text, i) => ({
   whisper: text,
   state: "plain",
   streamer: true,
+  voice: "streamer",
 }));
 DEMO_CUES[4] = { ...DEMO_CUES[4], text: "worked", whisper: "worked", state: "auto" };
 DEMO_CUES[9] = { ...DEMO_CUES[9], text: "that", whisper: "vat", state: "fixed" };
@@ -294,7 +295,7 @@ export function createDemo(opts: {
     openOutput: async () => {},
     clipWords: async () => {
       await pause();
-      return { cues: DEMO_CUES.map((c) => ({ ...c, ats: [...c.ats] })) };
+      return { voices: true, cues: DEMO_CUES.map((c) => ({ ...c, ats: [...c.ats] })) };
     },
     editClip: async (id, edit: ClipEdit) => {
       await pause();

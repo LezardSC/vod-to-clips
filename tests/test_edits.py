@@ -345,3 +345,28 @@ def test_censor_elided_word_stars_it(wd):
     write_recipe(wd)
     apply_edit(wd, 1, word(2.0, "censor"))
     assert subs(wd)["fixes"] == [{"at": 2.0, "text": "l'i****"}]
+
+
+def test_set_content_voice_then_back_then_reset(wd):
+    write_recipe(wd)
+    assert apply_edit(wd, 1, word(2.5, "set_content")) == "render"
+    assert subs(wd)["voice"] == [{"at": 2.5, "voice": "content"}]
+    assert subs(wd)["streamer"] == [2.5]
+    apply_edit(wd, 1, word(2.5, "set_streamer"))
+    assert subs(wd)["voice"] == [{"at": 2.5, "voice": "streamer"}]
+    apply_edit(wd, 1, word(2.5, "set_content"))
+    apply_edit(wd, 1, word(2.5, "fix", "pain"))  # a fix keeps the voice
+    assert subs(wd)["voice"] == [{"at": 2.5, "voice": "content"}]
+    apply_edit(wd, 1, word(2.5, "reset"))
+    assert subs(wd)["voice"] == []
+
+
+def test_set_voice_refused_on_a_dropped_word_and_with_a_mic_track(wd):
+    write_recipe(wd)
+    apply_edit(wd, 1, word(2.5, "drop"))
+    with pytest.raises(EditError):
+        apply_edit(wd, 1, word(2.5, "set_content"))
+    apply_edit(wd, 1, word(2.5, "reset"))
+    wd.mark_done("transcribe", source="voice")
+    with pytest.raises(EditError):
+        apply_edit(wd, 1, word(2.5, "set_content"))

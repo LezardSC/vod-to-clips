@@ -43,8 +43,9 @@ def test_usage_lists_the_manual_edits_the_card_offers():
         assert f"{'+' if step > 0 else '−'}{abs(step)}" in trim, (step, trim)
     subs = next(s for s in usage if s.startswith("- **Subtitles**")).lower()
     actions = set(re.findall(r'action: "(\w+)"', card))
-    assert actions == {"fix", "censor", "uncensor", "drop", "add_before", "add_after", "reset"}, actions
-    for word in ("fix", "censor", "uncensor", "remove", "restore", "before", "after", "reset"):
+    assert actions == {"fix", "censor", "uncensor", "drop", "add_before", "add_after", "reset",
+                       "set_streamer", "set_content"}, actions
+    for word in ("fix", "censor", "uncensor", "remove", "restore", "before", "after", "reset", "voice"):
         assert word in subs, (word, subs)
 
 

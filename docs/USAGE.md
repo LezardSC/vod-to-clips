@@ -53,7 +53,7 @@ When you open a VOD you already worked on, the app asks: review the finished cli
 On the review screen, each clip also has tabs for quick fixes that do not need Claude and are rendered right away:
 
 - **Trim**: move the start and the end of the clip by −0.5, −0.1, +0.1 or +0.5 s per click. Clicks in a row add up and the clip is rendered once you stop.
-- **Subtitles**: click a word to fix it, censor it (or uncensor it), remove it (or restore a removed word), add a word before or after it, or reset a word you changed.
+- **Subtitles**: click a word to fix it, censor it (or uncensor it), remove it (or restore a removed word), add a word before or after it, switch it between the streamer's and the media's voice (the highlight colour; not offered with a separate mic track), or reset a word you changed.
 - **Text**: change the texts of the clip (hook, title, description).
 - **Ask the agent**: the box described above, for anything else.
 

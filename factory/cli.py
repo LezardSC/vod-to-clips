@@ -18,7 +18,7 @@ from .edits import EditError, apply_edit, trim_moment
 from .output import OutputError
 from .render import RenderError, render_clip
 from .schemas import ClipEditRequest, Layout, MomentList, Recipe, SchemaError, SubtitleEdits, TrimEdit, load_json
-from .subtitles import apply_edits, clip_segments, clip_words, subtitle_cues
+from .subtitles import apply_edits, clip_segments, clip_words, speakers_for, subtitle_cues
 from .transcribe import merge_window, retranscribe_window
 from .transcript import load as load_transcript
 
@@ -481,12 +481,14 @@ def _cmd_subs(args, wd: WorkDir) -> int:
     if args.json:  # machine-read by the app: English keys, never translated
         edits = load_json(SubtitleEdits, wd.subs(args.id)) if wd.subs(args.id).exists() else None
         try:
-            cues = subtitle_cues(clip_words(wd, recipe.spans), edits, language=wd.language())
+            cues = subtitle_cues(clip_words(wd, recipe.spans), edits, language=wd.language(),
+                                 speakers=speakers_for(wd, moment.speakers))
         except ValueError as e:
             print(e, file=sys.stderr)
             return 2
-        print(json.dumps({"cues": [{"ats": list(c.ats), "text": c.text, "whisper": c.whisper, "state": c.state,
-                                    "streamer": c.streamer} for c in cues]}, ensure_ascii=False))
+        print(json.dumps({"voices": wd.meta("transcribe").get("source") != "voice",  # false: a mic track, all streamer
+                          "cues": [{"ats": list(c.ats), "text": c.text, "whisper": c.whisper, "state": c.state,
+                                    "streamer": c.streamer, "voice": c.voice} for c in cues]}, ensure_ascii=False))
         return 0
     for ws in clip_segments(wd, recipe.spans):
         print(" ".join(f"{w.start:.2f}:{w.word.strip()}" for w in ws))

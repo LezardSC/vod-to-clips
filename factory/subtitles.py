@@ -64,7 +64,12 @@ def _ts(t: float) -> str:
     return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
 
 
-def _is_streamer(w: Word, speakers: list[SpeakerSpan]) -> bool:
+def _is_streamer(w: Word, speakers: list[SpeakerSpan], edits: SubtitleEdits | None = None) -> bool:
+    """The streamer's voice? A hand-set voice on the word wins over the moment's speaker labels."""
+    if edits:
+        hand = next((v.voice for v in edits.voice if abs(v.at - w.start) <= MATCH_TOL), None)
+        if hand is not None:
+            return hand == "streamer"
     if not speakers:
         return True
     mid = (w.start + w.end) / 2
@@ -169,6 +174,7 @@ class Cue:
     whisper: str
     state: CueState  # "auto": censored only by the automatic list; "dropped": removed from the clip
     streamer: bool  # edited by hand (any of `ats` is in `edits.streamer`)
+    voice: Literal["streamer", "content"] = "streamer"  # whose highlight it gets (hand-set voice, else the labels)
 
 
 @dataclass
@@ -181,8 +187,11 @@ class _CueDraft:
     streamer: bool
 
 
-def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: str) -> list[Cue]:
-    """The cues of `glue_elisions(apply_edits(words, ...))` in the same order, plus the dropped words."""
+def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: str,
+                  speakers: list[SpeakerSpan] | None = None) -> list[Cue]:
+    """The cues of `glue_elisions(apply_edits(words, ...))` in the same order, plus the dropped words.
+
+    `speakers` (via `speakers_for`) gives each cue its `voice`, the hand-set one first."""
     def find(at: float) -> int:
         i = word_at(words, at)
         if i is None:
@@ -221,7 +230,10 @@ def subtitle_cues(words: list[Word], edits: SubtitleEdits | None, *, language: s
         else:
             last = _CueDraft([w.start], text, w.word, state, i in marked)
             drafts.append(last)
-    return [Cue(tuple(d.ats), d.text.strip(), d.whisper.strip(), d.state, d.streamer) for d in drafts]
+    by_start = {w.start: w for w in words}
+    return [Cue(tuple(d.ats), d.text.strip(), d.whisper.strip(), d.state, d.streamer,
+                "streamer" if _is_streamer(by_start[d.ats[0]], speakers or [], edits) else "content")
+            for d in drafts]
 
 
 def speakers_for(wd, speakers: list[SpeakerSpan]) -> list[SpeakerSpan]:
@@ -282,7 +294,7 @@ def write_ass(shown: list[Word], spans: list[Span], out: Path, edits: SubtitleEd
     for w in glue_elisions(apply_edits(shown, edits, language=language)):
         a, b = out_time(w.start, spans), out_time(w.end, spans)
         mapped.append(_Cue(a, b if b is not None else a + (w.end - w.start), w.word.strip(),
-                           _is_streamer(w, speakers or [])))
+                           _is_streamer(w, speakers or [], edits)))
     m = sub_metrics(prefs)
     hl_streamer = _ass_color(prefs.highlight_color)
     hl_content = _ass_color(prefs.content_color)

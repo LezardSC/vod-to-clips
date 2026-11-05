@@ -70,6 +70,7 @@ h1 { margin: 0; font-size: 1.3rem; }
 .moment .word.fixed { color: #1a7a3a; border-color: #2a7; }
 .moment .word.censored, .moment .word.auto { color: #b00020; border-color: #c33; }
 .moment .word.dropped { color: #999; text-decoration: line-through; }
+.moment .word.content-voice { border-style: dashed; border-color: #8a4fd0; }
 .moment .word.selected { outline: 2px solid #2563c9; }
 .moment .word-box { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; padding: 0.3rem;
   background: #f0f4fb; border: 1px solid #c8d4ea; }
