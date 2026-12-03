@@ -4,13 +4,14 @@
     <meta charset="UTF-8" />
     <link rel="stylesheet" href="/src/styles.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/logo.png" />
     <title>VOD to Clips</title>
     <script type="module" src="/src/main.ts" defer></script>
   </head>
 
   <body>
     <header>
-      <h1 id="title">VOD to Clips</h1>
+      <div class="brand"><img class="logo" src="/logo.png" alt="" width="32" height="32" /><h1 id="title">VOD to Clips</h1></div>
       <span id="quota"></span>
       <button id="prefs" type="button">Preferences</button>
       <span><span id="lang-label">Language </span><select id="lang" aria-labelledby="lang-label">
