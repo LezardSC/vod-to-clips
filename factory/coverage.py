@@ -79,6 +79,8 @@ Transcriber = Callable[[Path, float, float, str], list[dict]]
 
 def cover(wd: WorkDir, start: float, end: float, transcriber: Transcriber | None = None) -> list[Interval]:
     """Transcribe the parts of [start, end] not transcribed yet and merge them in; returns those parts."""
+    if not wd.is_done("transcribe"):  # prepare has not transcribed this VOD: there is nothing to grow yet
+        return []
     if transcriber is None:
         from .transcribe import transcribe_window as transcriber
     duration = _duration(wd)

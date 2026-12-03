@@ -39,6 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("duration", help="print the VOD's duration in seconds (no cache)")
     s.add_argument("vod")
 
+    s = sub.add_parser("cover", help="transcribe the part of [start, end] (VOD seconds) not transcribed yet")
+    s.add_argument("vod")
+    s.add_argument("start", type=float)
+    s.add_argument("end", type=float)
+
     s = sub.add_parser("layouts", help="detect the screen layout (webcam, content) of each proposed moment")
     s.add_argument("vod")
     s.add_argument("--force", action="append", default=[])
@@ -379,6 +384,9 @@ def _cmd_edit(args, wd: WorkDir) -> int:
         return 2
     try:
         nxt = apply_edit(wd, i, edit)
+        if nxt == "render" and edit.op == "trim":  # a longer clip may reach a part the streamer did not process
+            spans = load_json(Recipe, wd.recipe(i)).spans
+            coverage.cover(wd, spans[0].start, spans[-1].end)
         if nxt == "render":
             render_clip(wd, i)
         elif nxt == "retitle":
@@ -407,10 +415,13 @@ def _cmd_trim_moment(args, wd: WorkDir) -> int:
     saved = {p: p.read_text(encoding="utf-8") if p.exists() else None for p in (wd.moments, wd.layout_src(args.id))}
     try:
         trim_moment(wd, args.id, TrimEdit(op="trim", start=args.start, end=args.end))
-        moment = page.build_assets(wd, only=args.id)["moments"][0]
     except (EditError, SchemaError) as e:  # refused: nothing was written
         print(str(e), file=sys.stderr)
         return 2
+    try:
+        trimmed = next(m for m in load_json(MomentList, wd.moments).moments if m.id == args.id)
+        coverage.cover(wd, trimmed.start, trimmed.end)  # a longer moment may reach a part not transcribed yet
+        moment = page.build_assets(wd, only=args.id)["moments"][0]
     except Exception as e:  # the media could not be made, a locked file included
         for path, text in saved.items():
             if text is not None:
@@ -583,6 +594,15 @@ def _cmd_prefs(args, wd: WorkDir) -> int:
     return 0
 
 
+def _cmd_cover(args, wd: WorkDir) -> int:
+    pieces = coverage.cover(wd, args.start, args.end)
+    for a, b in pieces:
+        print(f"transcribed: {a:.1f}-{b:.1f}")
+    if not pieces:
+        print("covered")
+    return 0
+
+
 def _cmd_retranscribe(args, wd: WorkDir) -> int:
     if not wd.transcript.exists() or not wd.audio_mix.exists():
         print(tr("transcription absente : lancer `prepare` d'abord", "transcript missing: run `prepare` first"), file=sys.stderr)
@@ -645,7 +665,7 @@ COMMANDS = {"prepare": _cmd_prepare, "layouts": _cmd_layouts, "page": _cmd_page,
             "extract": _cmd_extract, "prefs": _cmd_prefs, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
             "retranscribe": _cmd_retranscribe, "cliptime": _cmd_cliptime, "frames": _cmd_frames,
             "demo-snapshot": _cmd_demo_snapshot, "clips": _cmd_clips, "retire": _cmd_retire,
-            "retitle": _cmd_retitle, "diff": _cmd_diff, "edit": _cmd_edit, "trim-moment": _cmd_trim_moment, "history": _cmd_history, "prune-subs": _cmd_prune_subs}
+            "retitle": _cmd_retitle, "diff": _cmd_diff, "edit": _cmd_edit, "trim-moment": _cmd_trim_moment, "cover": _cmd_cover, "history": _cmd_history, "prune-subs": _cmd_prune_subs}
 
 
 _FORCE_STEPS = {"prepare": STEPS, "layouts": ["layouts"]}

@@ -107,3 +107,8 @@ def test_is_covered(wd):
     _transcribed(wd, [(0, 100), (200, 300)], [])
     assert coverage.is_covered(wd, 10, 90)
     assert not coverage.is_covered(wd, 90, 210)
+
+
+def test_cover_does_nothing_before_prepare_transcribed(wd):
+    fake = Fake()
+    assert coverage.cover(wd, 0, 100, fake) == [] and fake.calls == []

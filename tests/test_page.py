@@ -301,3 +301,31 @@ def test_trim_moment_refused_past_the_longest_moment_in_french(wd, tmp_path, mon
     monkeypatch.setattr("factory.edits.MAX_MOMENT_SECONDS", 4.2)
     assert run_trim(wd, tmp_path, "1", "--end", "0.5") == 2
     assert "trop long" in capsys.readouterr().err
+
+
+def test_trim_moment_past_the_range_covers_first(wd, tmp_path, capsys, monkeypatch):
+    from factory import transcribe
+    write(wd, [moment(1, 4, 8, "a")], [layout(1, 0.9)])
+    wd.info.write_text(json.dumps({"duration": 20.0, "width": 1920, "height": 1080, "fps": 30.0, "audio_streams": 1}))
+    wd.transcript.write_text(json.dumps({"segments": []}))
+    wd.mark_done("transcribe", language="fr", intervals=[[3.5, 20.0]])
+    calls = []
+    monkeypatch.setattr(transcribe, "transcribe_window", lambda wav, a, b, lang, model="large-v3": calls.append((a, b)) or [])
+    assert run_trim(wd, tmp_path, "1", "--start", "-1") == 0
+    assert calls == [(0.0, 6.5)]
+
+
+def test_cover_failure_leaves_moment_unchanged(wd, tmp_path, capsys, monkeypatch):
+    from factory import transcribe
+    write(wd, [moment(1, 4, 8, "a")], [layout(1, 0.9)])
+    wd.info.write_text(json.dumps({"duration": 20.0, "width": 1920, "height": 1080, "fps": 30.0, "audio_streams": 1}))
+    wd.transcript.write_text(json.dumps({"segments": []}))
+    wd.mark_done("transcribe", language="fr", intervals=[[3.5, 20.0]])
+
+    def boom(*a, **k):
+        raise RuntimeError("whisper died")
+
+    monkeypatch.setattr(transcribe, "transcribe_window", boom)
+    before = wd.moments.read_bytes()
+    assert run_trim(wd, tmp_path, "1", "--start", "-1") == 2
+    assert wd.moments.read_bytes() == before and "whisper died" in capsys.readouterr().err
