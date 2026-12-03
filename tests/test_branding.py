@@ -58,3 +58,13 @@ def test_nsis_config_points_at_existing_images():
     for key, path in expected.items():
         assert nsis.get(key) == path, key
         assert (ROOT / "app" / "src-tauri" / path).is_file(), path
+
+
+def test_license_excludes_logo():
+    license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert "not covered by this license" in license_text
+    assert "Hordake" in license_text
+    for readme in ("README.md", "README.fr.md"):
+        text = (ROOT / readme).read_text(encoding="utf-8")
+        assert "horzeau_" in text, readme
+        assert 'src="assets/logo-256.png"' in text, readme

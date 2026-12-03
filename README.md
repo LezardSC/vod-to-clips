@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo-256.png" alt="VOD to Clips logo" width="180"></p>
+
 # VOD to Clips
 
 *[Version française](README.fr.md)*
@@ -106,6 +108,8 @@ The app is three layers:
 
 The design is in [`docs/2026-10-21-clip-factory-design.md`](docs/2026-10-21-clip-factory-design.md) and [`docs/2026-10-23-gui-app-design.md`](docs/2026-10-23-gui-app-design.md).
 
+The app icons and logos are made from `assets/logo.png`: see [`assets/README.md`](assets/README.md) to regenerate them.
+
 ### Run from source
 
 You need [uv](https://docs.astral.sh/uv/), Node.js, Rust and ffmpeg.
@@ -161,3 +165,5 @@ Only English and French are supported. To add one, change:
 ## License
 
 [MIT](LICENSE).
+
+Logo © Hordake (https://www.instagram.com/horzeau_/), used with permission. All rights reserved: the logo is not covered by the MIT license, so a fork must use another one. See [`assets/README.md`](assets/README.md).
