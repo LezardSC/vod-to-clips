@@ -6,7 +6,8 @@ body {
   color: #0f0f0f;
 }
 
-header { display: flex; justify-content: space-between; align-items: baseline; }
+header { display: flex; justify-content: space-between; align-items: center; }
+.brand { display: flex; align-items: center; gap: 0.5rem; }
 h1 { margin: 0; font-size: 1.3rem; }
 #quota { font-size: 0.8rem; color: #555; }
 .banner { background: #fde8e8; border: 1px solid #c33; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
