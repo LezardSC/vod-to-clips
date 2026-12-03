@@ -38,9 +38,20 @@ def preference_problems(wd: WorkDir, recipe: Recipe) -> list[str]:
             for rule, bad, what, fix in broken if bad and rule not in recipe.waived]
 
 
+def uncovered_problems(wd: WorkDir, what: str, spans: list[tuple[float, float]]) -> list[str]:
+    """Spans outside the transcribed part of the VOD (they would have no subtitles), once prepare transcribed it."""
+    from . import coverage
+
+    if not wd.is_done("transcribe"):
+        return []
+    return [f"{what}: {a:g}-{b:g} s is not transcribed yet: run `uv run python -m factory cover \"<vod>\" {a:g} {b:g}`"
+            for a, b in spans if not coverage.is_covered(wd, a, b)]
+
+
 def recipe_problems(wd: WorkDir, recipe: Recipe) -> list[str]:
     """Everything wrong with a recipe against the VOD, the layout and the chat (empty list = fine)."""
     problems = outside_vod_problems(wd, f"recipe {recipe.moment_id}", [(sp.start, sp.end) for sp in recipe.spans])
+    problems += uncovered_problems(wd, f"recipe {recipe.moment_id}", [(sp.start, sp.end) for sp in recipe.spans])
     if any(z.target == "face" for z in recipe.zooms):
         try:
             lay = load_json(Layout, wd.layout(recipe.moment_id))

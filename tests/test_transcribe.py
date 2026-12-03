@@ -202,9 +202,10 @@ def fake_model(monkeypatch):
 def test_transcribe_range_slices_and_shifts(tmp_path, fake_model):
     out = tmp_path / "t.json"
     tr.transcribe(_wav(tmp_path / "a.wav", 10), out, language="fr", start=4.0, end=7.0)
-    assert fake_model.lengths == [3 * 16000]
-    seg = json.loads(out.read_text(encoding="utf-8"))["segments"][0]
-    assert (seg["start"], seg["words"][0]["start"]) == (5.0, 5.0)
+    # 3 s of margin before, and after up to the end of the file: 1.0 → 10.0
+    assert fake_model.lengths == [9 * 16000]
+    # the fake word comes 1 s into the decoded audio, at 2.0: before the part asked for, so it is not kept
+    assert json.loads(out.read_text(encoding="utf-8"))["segments"] == []
 
 
 def test_transcribe_window_decodes_like_the_main_pass(tmp_path, fake_model):

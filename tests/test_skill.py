@@ -116,3 +116,10 @@ def test_selector_follows_instructions_without_lowering_the_bar():
     assert "never lower the quality bar" in selector
     assert "never propose a moment outside" in selector
     assert "instructions.txt" in (AGENTS / "clip-editor.md").read_text(encoding="utf-8")
+
+
+def test_new_moment_and_added_passage_are_covered_before_use():
+    new_moment = next(l for l in SKILL.splitlines() if l.startswith("- New moment requested"))
+    assert new_moment.index("factory cover") < new_moment.lower().index("read the transcript")
+    passage = next(l for l in SKILL.splitlines() if l.startswith("- Adding a passage"))
+    assert "factory cover" in passage

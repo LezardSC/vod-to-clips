@@ -143,7 +143,15 @@ def transcribe(wav: Path, out: Path, model: str = "large-v3", language: str = "e
                end: float | None = None) -> str:
     """Write the transcript of [start, end) (the whole file by default) to `out`, in file seconds, and return the
     device it ran on."""
-    device, segments = _decode(wav, start, end, model, language)
+    if start > 0 or end is not None:
+        # Part of the VOD: hear the edges whole (as `coverage.cover` does for later pieces) and keep only the
+        # words that start inside, so a word cut at an edge is neither lost nor doubled when the part grows.
+        from .coverage import SEAM, words_inside
+
+        device, decoded = _decode(wav, max(0.0, start - SEAM), None if end is None else end + SEAM, model, language)
+        segments = (s for s in (words_inside(seg, start, end) for seg in decoded) if s)
+    else:
+        device, segments = _decode(wav, start, end, model, language)
     tmp = out.with_suffix(".partial")
     # Stream segments to disk as they are produced (a 3 h VOD takes a while).
     with tmp.open("w", encoding="utf-8") as f:

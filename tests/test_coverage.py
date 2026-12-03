@@ -49,8 +49,15 @@ def _words(wd: WorkDir) -> list[tuple[float, str]]:
     return [(w["start"], w["word"]) for s in data["segments"] for w in s["words"]]
 
 
-def test_normalize_merges_overlaps_and_small_gaps():
-    assert coverage.normalize([(10, 20), (0, 5), (19, 30), (30.4, 40)]) == [(0, 5), (10, 40)]
+def test_normalize_merges_overlaps_and_touching_intervals():
+    assert coverage.normalize([(10, 20), (0, 5), (19, 30), (30, 40)]) == [(0, 5), (10, 40)]
+
+
+def test_a_small_hole_is_not_covered(wd):
+    # 0.3 s between two transcribed parts: the words there were never transcribed
+    _transcribed(wd, [(0, 100), (100.3, 150)], [])
+    assert not coverage.is_covered(wd, 99, 101)
+    assert coverage.missing(coverage.covered(wd), 99, 101) == [(100, 100.3)]
 
 
 def test_missing_returns_the_gaps():
@@ -112,3 +119,22 @@ def test_is_covered(wd):
 def test_cover_does_nothing_before_prepare_transcribed(wd):
     fake = Fake()
     assert coverage.cover(wd, 0, 100, fake) == [] and fake.calls == []
+
+
+def test_cover_drops_a_word_the_old_pass_already_has(wd):
+    # the first pass heard "salut" at 600.02; the new piece hears it at 599.95, just before the seam
+    _transcribed(wd, [(600, 3600)], [_seg(_word(600.02, " salut"), _word(600.5, " toi"))])
+    fake = Fake([_seg(_word(599.0, " hey"), {"start": 599.95, "end": 600.35, "word": " salut", "prob": 0.9})])
+    coverage.cover(wd, 500, 700, transcriber=fake)
+    assert [w for _, w in _words(wd)] == [" hey", " salut", " toi"]
+
+
+def test_recipe_span_outside_the_transcribed_part_is_refused(wd):
+    from factory.checks import recipe_problems
+    from factory.schemas import Recipe
+    _transcribed(wd, [(600, 3600)], [])
+    recipe = Recipe.model_validate({"moment_id": 1, "spans": [{"start": 300, "end": 310}, {"start": 700, "end": 720}],
+                                    "hook": "h", "post_title": "t", "post_description": "d"})
+    problems = recipe_problems(wd, recipe)
+    assert any("factory cover" in p and "300" in p for p in problems), problems
+    assert not any("700" in p for p in problems)

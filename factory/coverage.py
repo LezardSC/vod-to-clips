@@ -18,8 +18,9 @@ Interval = tuple[float, float]
 SEAM = 3.0
 
 
-def normalize(intervals: list[Interval], gap: float = 0.5) -> list[Interval]:
-    """Sorted, with overlapping intervals (or ones at most `gap` apart) merged."""
+def normalize(intervals: list[Interval], gap: float = 0.0) -> list[Interval]:
+    """Sorted, with overlapping or touching intervals (or ones at most `gap` apart) merged. Coverage keeps
+    `gap` at 0: a hole of a fraction of a second can still hold a word."""
     out: list[Interval] = []
     for a, b in sorted(intervals):
         if out and a <= out[-1][1] + gap:
@@ -60,17 +61,35 @@ def covered(wd: WorkDir) -> list[Interval]:
 
 
 def is_covered(wd: WorkDir, start: float, end: float) -> bool:
+    if wd.is_done("transcribe") and "intervals" not in wd.meta("transcribe"):
+        return True  # transcribed before intervals were recorded: the whole VOD
     return not missing(covered(wd), start, end)
 
 
+def words_inside(seg: dict, start: float, end: float | None, drop=lambda w: False) -> dict | None:
+    """`seg` with only its words that start inside [start, end) (and are not dropped), or None if none is left."""
+    words = [w for w in seg.get("words", []) if start <= w["start"] and (end is None or w["start"] < end)
+             and not drop(w)]
+    if not words:
+        return None
+    return {**seg, "start": words[0]["start"], "end": words[-1]["end"],
+            "text": "".join(w["word"] for w in words).strip(), "words": words}
+
+
+def _overlap(a: dict, b: dict) -> float:
+    return min(a["end"], b["end"]) - max(a["start"], b["start"])
+
+
 def merge_piece(segments: list[dict], new: list[dict], start: float, end: float) -> list[dict]:
-    """`segments` plus the words of `new` that start inside [start, end), sorted by time."""
-    kept = []
-    for seg in new:
-        words = [w for w in seg.get("words", []) if start <= w["start"] < end]
-        if words:
-            kept.append({"start": words[0]["start"], "end": words[-1]["end"],
-                         "text": "".join(w["word"] for w in words).strip(), "words": words})
+    """`segments` plus the words of `new` that start inside [start, end), sorted by time. A new word that mostly
+    overlaps a word already there is the same word heard by both passes (timestamps shift a little between
+    passes at a seam): it is dropped."""
+    near = [w for s in segments for w in s.get("words", []) if w["end"] > start - SEAM and w["start"] < end + SEAM]
+
+    def known(w: dict) -> bool:
+        return any(_overlap(w, o) > (w["end"] - w["start"]) / 2 for o in near)
+
+    kept = [s for s in (words_inside(seg, start, end, known) for seg in new) if s]
     return sorted(segments + kept, key=lambda s: s["start"])
 
 
