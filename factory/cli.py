@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import demo, page, prefs, prepare
+from . import coverage, demo, media, page, prefs, prepare
 from .checks import outside_vod_problems, recipe_problems
 from .extract import extract
 from .geometry import clip_to_vod, parse_clip_time
@@ -32,6 +32,12 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--twitch")
     pr.add_argument("--offset", type=float)
     pr.add_argument("--force", action="append", default=[])
+    pr.add_argument("--from", dest="start", type=float, help="process from this second of the file (default: start)")
+    pr.add_argument("--to", dest="end", type=float, help="process up to this second of the file (default: end)")
+    pr.add_argument("--instructions", help="the streamer's instructions for the agents (use --instructions=TEXT)")
+
+    s = sub.add_parser("duration", help="print the VOD's duration in seconds (no cache)")
+    s.add_argument("vod")
 
     s = sub.add_parser("layouts", help="detect the screen layout (webcam, content) of each proposed moment")
     s.add_argument("vod")
@@ -134,7 +140,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_prepare(args, wd: WorkDir) -> int:
-    s = prepare.run(wd.vod, wd, args.twitch, args.offset, args.force)
+    span = None if args.start is None and args.end is None else (args.start, args.end)
+    try:
+        s = prepare.run(wd.vod, wd, args.twitch, args.offset, args.force, span=span, instructions=args.instructions)
+    except prepare.RangeError as e:
+        print(str(e), file=sys.stderr)
+        return 2
     print(prepare.summary(s))
     # Machine-read by the skill and the GUI (stdout contract): never translated.
     print(f"Clip language: {wd.language()}")
@@ -540,6 +551,12 @@ def _cmd_check(args, wd: WorkDir) -> int:
         ml = _load_moments(wd)
         if ml is None:
             return 2
+        bare = [m.id for m in ml.moments if wd.is_done("transcribe") and not coverage.is_covered(wd, m.start, m.end)]
+        if bare:
+            print(tr(f"moment(s) {', '.join(map(str, bare))} hors de la partie transcrite : lancer `factory cover` d'abord",
+                     f"moment(s) {', '.join(map(str, bare))} outside the transcribed part: run `factory cover` first"),
+                  file=sys.stderr)
+            return 2
         print(f"OK: {len(ml.moments)} moments")
         return 0
     if args.id is None:
@@ -658,6 +675,9 @@ def main(argv: list[str] | None = None, work_root: Path | None = None) -> int:
     if not vod.exists():
         print(tr(f"VOD introuvable : {vod}", f"VOD not found: {vod}"), file=sys.stderr)
         return 2
+    if args.cmd == "duration":
+        print(media.probe(vod).duration)
+        return 0
     # Only prepare makes a cache: the other commands need one and must not leave an empty one behind.
     wd = WorkDir(vod, root=work_root) if args.cmd == "prepare" else WorkDir.existing(vod, root=work_root)
     if wd is None and args.cmd == "history" and args.action == "finish":
