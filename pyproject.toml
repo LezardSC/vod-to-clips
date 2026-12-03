@@ -1,6 +1,6 @@
 [project]
 name = "factory"
-version = "0.5.0"
+version = "0.5.1"
 description = "VOD to Clips: turns Twitch VODs into vertical clips"
 requires-python = ">=3.12,<3.13"
 dependencies = [
