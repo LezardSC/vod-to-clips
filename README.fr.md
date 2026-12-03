@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo-256.png" alt="Logo de VOD to Clips" width="180"></p>
+
 # VOD to Clips
 
 *[English version](README.md)*
@@ -96,3 +98,5 @@ La documentation développeur (architecture, lancer depuis les sources, tests, b
 ## Licence
 
 [MIT](LICENSE).
+
+Logo © Hordake (https://www.instagram.com/horzeau_/), utilisé avec sa permission. Tous droits réservés : le logo n'est pas couvert par la licence MIT, un fork doit donc en utiliser un autre. Voir [`assets/README.md`](assets/README.md).

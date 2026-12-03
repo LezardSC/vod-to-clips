@@ -1427,15 +1427,50 @@ mod tests {
         }
     }
 
-    /// `examples/argv_log.rs`, built by `cargo test` next to the test binary's `deps/`.
+    /// `examples/argv_log.rs`, built by `cargo test` into `target/<profile>/examples/`.
     fn argv_logger() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let dir = exe.parent().unwrap().parent().unwrap().join("examples");
-        dir.join(if cfg!(windows) {
+        let name = if cfg!(windows) {
             "argv_log.exe"
         } else {
             "argv_log"
-        })
+        };
+        let exe = std::env::current_exe().unwrap();
+        find_example(&exe, name)
+            .unwrap_or_else(|| panic!("{name} not found above {}", exe.display()))
+    }
+
+    /// The first `examples/<name>` in a parent of the test binary: the binary sits in
+    /// `target/<profile>/deps/` up to Cargo 1.9x, in `target/<profile>/build/<pkg>/<hash>/out/` since.
+    fn find_example(exe: &Path, name: &str) -> Option<PathBuf> {
+        exe.ancestors()
+            .skip(1)
+            .map(|dir| dir.join("examples").join(name))
+            .find(|p| p.is_file())
+    }
+
+    #[test]
+    fn example_is_found_from_either_test_binary_layout() {
+        let target = tempfile::tempdir().unwrap();
+        let profile = target.path().join("debug");
+        let logger = profile.join("examples").join("argv_log");
+        std::fs::create_dir_all(logger.parent().unwrap()).unwrap();
+        std::fs::write(&logger, "").unwrap();
+        for exe in [
+            profile.join("deps").join("lib-1"),
+            profile
+                .join("build")
+                .join("pkg")
+                .join("1")
+                .join("out")
+                .join("lib-1"),
+        ] {
+            assert_eq!(
+                find_example(&exe, "argv_log"),
+                Some(logger.clone()),
+                "{}",
+                exe.display()
+            );
+        }
     }
 
     fn path_str(p: &Path) -> String {
