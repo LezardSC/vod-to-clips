@@ -2062,7 +2062,8 @@ line 2"
         };
         p.start_job(vod(), None, opts).unwrap();
         until_rest(&rx);
-        let log = env.log();
+        // The fake logs one argument per line on Linux and a spaced line on Windows.
+        let log = env.log().split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(log.contains("--from 60.000"), "{log}");
         assert!(log.contains("--to 120.000"), "{log}");
         assert!(log.contains("--instructions=funny"), "{log}");
