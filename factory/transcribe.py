@@ -116,34 +116,49 @@ def pick_device() -> tuple[str, str]:
         return "cpu", "int8"
 
 
-def transcribe(wav: Path, out: Path, model: str = "large-v3", language: str = "en") -> str:
-    """Write the transcript to `out` and return the device it ran on."""
-    device, compute = pick_device()
-    wm = _whisper_model(model, device=device, compute_type=compute)
+def _decode(wav: Path, start: float, end: float | None, model: str, language: str):
+    """The main pass's Whisper decoding of [start, end) of a 16 kHz WAV: (device, segment dicts in VOD seconds)."""
     # Decode ourselves: faster-whisper's PyAV path breaks with recent av releases.
     from scipy.io import wavfile
 
     rate, pcm = wavfile.read(wav)
     if rate != 16000:
         raise ValueError(f"{wav}: expected 16 kHz mono WAV, got {rate} Hz")
+    pcm = pcm[int(start * rate):None if end is None else int(end * rate)]
     audio = pcm.astype("float32") / 32768.0
-    segments, _ = wm.transcribe(audio, language=language, word_timestamps=True, vad_filter=True,
-                                 vad_parameters={"threshold": VAD_THRESHOLD}, beam_size=5)
+    device, compute = pick_device()
+    segments, _ = _whisper_model(model, device=device, compute_type=compute).transcribe(
+        audio, language=language, word_timestamps=True, vad_filter=True,
+        vad_parameters={"threshold": VAD_THRESHOLD}, beam_size=5)
+
+    def as_dict(s) -> dict:
+        return {"start": round(start + s.start, 3), "end": round(start + s.end, 3), "text": s.text.strip(),
+                "words": [{"start": round(start + w.start, 3), "end": round(start + w.end, 3), "word": w.word,
+                           "prob": round(w.probability, 3)} for w in (s.words or [])]}
+
+    return device, (as_dict(s) for s in segments)
+
+
+def transcribe(wav: Path, out: Path, model: str = "large-v3", language: str = "en", start: float = 0.0,
+               end: float | None = None) -> str:
+    """Write the transcript of [start, end) (the whole file by default) to `out`, in file seconds, and return the
+    device it ran on."""
+    device, segments = _decode(wav, start, end, model, language)
     tmp = out.with_suffix(".partial")
     # Stream segments to disk as they are produced (a 3 h VOD takes a while).
     with tmp.open("w", encoding="utf-8") as f:
         f.write(f'{{"model": {json.dumps(model, ensure_ascii=False)}, "device": {json.dumps(device)}, "segments": [\n')
-        for i, s in enumerate(segments):
-            seg = {
-                "start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip(),
-                "words": [{"start": round(w.start, 3), "end": round(w.end, 3), "word": w.word,
-                           "prob": round(w.probability, 3)} for w in (s.words or [])],
-            }
+        for i, seg in enumerate(segments):
             f.write(("," if i else "") + json.dumps(seg, ensure_ascii=False) + "\n")
             f.flush()
         f.write("]}\n")
     tmp.replace(out)
     return device
+
+
+def transcribe_window(wav: Path, start: float, end: float, language: str, model: str = "large-v3") -> list[dict]:
+    """One more piece of the main pass, decoded the same way, as transcript segments in VOD seconds."""
+    return list(_decode(wav, start, end, model, language)[1])
 
 
 def merge_window(segments: list[dict], new: list[dict], start: float, end: float) -> list[dict]:
