@@ -49,3 +49,12 @@ def test_logo_license_notice():
     text = (ASSETS / "README.md").read_text(encoding="utf-8")
     for needle in ("Hordake", "horzeau_", "not covered by the MIT license"):
         assert needle in text
+
+
+def test_nsis_config_points_at_existing_images():
+    conf = json.loads((ROOT / "app" / "src-tauri" / "tauri.bundle.windows.conf.json").read_text(encoding="utf-8"))
+    nsis = conf["bundle"]["windows"]["nsis"]
+    expected = {"headerImage": "icons/nsis-header.bmp", "sidebarImage": "icons/nsis-sidebar.bmp", "installerIcon": "icons/icon.ico"}
+    for key, path in expected.items():
+        assert nsis.get(key) == path, key
+        assert (ROOT / "app" / "src-tauri" / path).is_file(), path
