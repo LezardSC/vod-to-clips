@@ -29,6 +29,8 @@ Tell the user it started. When it finishes, relay its summary (duration, audio t
 
 ## 2. Select moments
 
+**Streamer's instructions.** When `<WD>/instructions.txt` exists, read it: the instructions the streamer gave for this VOD on the app's start screen (what kind of moments to favour, what to focus on, which part of the stream…). On a new selection, the selector gets its path (below). With `--start moments` or `--start clips`, keep it in mind for the rounds that follow and pass its path to `clip-editor`; never redo anything because of it. The streamer may also have processed only part of the VOD (the `prepare` summary says `Processed part:`, and the timeline only covers it): moments are only proposed there.
+
 *GUI mode* with `--start` (the app asked the streamer before starting you, so never ask again):
 - `--start new`: redo the selection below without asking (the app already moved the old clips aside).
 - `--start moments`: reuse `moments.json` without asking: run `check moments`, reply in one short sentence that the moments are ready for changes, and stop (the app already shows them). The next message is a round of step 5.
@@ -47,7 +49,7 @@ When its `clips` list is empty (and always in *GUI mode* without `--start`), ask
 
 Clips moved aside are kept in the `previous` folder next to the clips. On reuse, skip the agent, run `check moments` and go to step 3; `layouts` keeps the layouts already computed for the same windows. On redo, or when there is no `moments.json`:
 
-Dispatch the `clip-selector` agent with `<WD>`, the VOD path and the clip language, and nothing else. When it returns, run `uv run python -m factory check moments "<vod>"`. If there are **zero** moments, tell the user no moment cleared the quality bar and stop.
+Dispatch the `clip-selector` agent with `<WD>`, the VOD path, the clip language and, when `<WD>/instructions.txt` exists, the path of that instructions file; nothing else. When it returns, run `uv run python -m factory check moments "<vod>"`. If there are **zero** moments, tell the user no moment cleared the quality bar and stop.
 
 ## 3. Layouts
 
@@ -71,6 +73,7 @@ It opens in the Windows browser. Tell the user (in the user's language): how man
 
 - Times in a request about one moment ("cut at 0:32", "the first 10 s") are clip times in the preview the streamer watched: 0:00 is the moment's `start` before this round, unless the time is clearly a VOD time (past the clip's length, or the streamer says so). Convert every time of the round to VOD seconds from that start before changing anything: moving a start first would shift the times that follow. Never shorten, lengthen or move a boundary the streamer did not ask about; if a request would take a moment past 180 s, say so and ask what to drop.
 - Adding a passage that does not follow the moment ("add the scene at 50:42 before it"): leave the moment's window as it is and pass the request to `clip-editor` with the other adjustments: a recipe's spans may lie outside the moment's window, and the render extracts what they need. The framing stays the moment's layout, so tell the streamer when the added passage shows a different scene.
+- Before writing any new or moved `start`/`end` (here, a new moment, step 8's bounds), run `uv run python -m factory cover "<vod>" <start> <end>` with the new VOD seconds: it transcribes the part not transcribed yet when the streamer processed only part of the VOD (`covered` = nothing to do). `check moments` refuses a moment outside the transcribed part.
 - Time adjustments: edit `start`/`end` in `<WD>/moments.json` and extend/trim `speakers` to match (seconds not covered by any label are subtitled as the streamer), re-run `check moments`. When the streamer widens a moment, the window may go up to 180 s; tell `clip-editor` it must cut it down to ≤ 90 s.
 - New moment requested by the streamer ("there is a good moment around 2:28:20"): the local file may be trimmed, so a time can be in the file's reference or the Twitch live's. If the chat is enabled with a non-zero offset (`<WD>/offset.json`, offset = Twitch time − local time) and the streamer did not say which reference they used, ask once ("is that the file time or the Twitch live time?") — unless only one reading falls inside the file, then take it. For a live time, subtract the offset and say so. Without an offset, the time is a file time. Read the transcript around it, add the moment to `moments.json` with the next id (keep ids chronological only if no clip was rendered yet), then run `factory layouts` and `layout-checker` for that id.
 - Layout corrections: edit `<WD>/layouts/<id>.json` (boxes in 1920×1080 source pixels; look at `<WD>/layouts/<id>_debug.png`), or re-dispatch `layout-checker` with the user's remark. Rebuild the page (`factory page`) only if the user wants to see it again.
@@ -88,7 +91,7 @@ uv run python -m factory extract "<vod>" --ids <ids>
 
 `extract` also records the streamer's preferences (set in the app) for this VOD: every later step of this VOD — the edit, renders, review rounds — follows that copy, and `clip-editor` reads it with `factory prefs`. So never run `extract` in a review round (step 8): it would replace the VOD's preferences with the current ones.
 
-Dispatch `clip-editor` with `<WD>`, the VOD path, the clip language, the validated ids and the user's adjustments verbatim. If its report ends with `FRAME REQUEST: <start>-<end> s — <question>` lines, dispatch `frame-scout` with `<WD>`, the VOD path, the period and the question (one dispatch per request; run them in parallel when independent), then re-dispatch `clip-editor` for the affected ids, with the clip language and the scout's time codes verbatim. `frame-scout` can also be dispatched at any time when the streamer says a clip does not show something ("you can't see the cube"). Then dispatch `subtitle-checker` with `<WD>`, the VOD path, the clip language and the ids: it proofreads the subtitles (Whisper mistakes) and censors words TikTok penalises, writing `<WD>/subs/<id>.json`. Then:
+Dispatch `clip-editor` with `<WD>`, the VOD path, the clip language, the instructions file's path when `<WD>/instructions.txt` exists, the validated ids and the user's adjustments verbatim. If its report ends with `FRAME REQUEST: <start>-<end> s — <question>` lines, dispatch `frame-scout` with `<WD>`, the VOD path, the period and the question (one dispatch per request; run them in parallel when independent), then re-dispatch `clip-editor` for the affected ids, with the clip language and the scout's time codes verbatim. `frame-scout` can also be dispatched at any time when the streamer says a clip does not show something ("you can't see the cube"). Then dispatch `subtitle-checker` with `<WD>`, the VOD path, the clip language and the ids: it proofreads the subtitles (Whisper mistakes) and censors words TikTok penalises, writing `<WD>/subs/<id>.json`. Then:
 
 ```bash
 uv run python -m factory render "<vod>" --ids <ids>
@@ -117,7 +120,7 @@ uv run python -m factory cliptime "<vod>" <id> <time> [<time> ...]
 Each line gives the VOD second, the part of the clip it falls in, and whether it sits right at a cut; the last line is the clip length. One time past the clip's end makes the whole command fail: convert the others and ask the streamer about that one. A relative request ("start 3 s earlier", "end 2 s later") moves that boundary by exactly that many VOD seconds, with no rounding to a sentence and no extra context. Never move a boundary the streamer did not ask about.
 
 **2. Route each request by kind** (one clip can get several):
-- Start/end, cuts, zooms, hook, chat pop-ups: dispatch `clip-editor` in revision mode with `<WD>`, the VOD path, the clip language, the word `revision`, the ids, each request verbatim and its `cliptime` lines verbatim.
+- Start/end, cuts, zooms, hook, chat pop-ups: dispatch `clip-editor` in revision mode with `<WD>`, the VOD path, the clip language, the instructions file's path when it exists, the word `revision`, the ids, each request verbatim and its `cliptime` lines verbatim.
 - A wrong or uncensored subtitle word: no agent. Find the word in the output of `factory subs` for that id (the word the streamer quotes, at the converted VOD second), change only that entry of `<WD>/subs/<id>.json` (a `fixes` entry `{"at": <word start>, "text": "<right word>"}`, or add the word's start to `censor`; create the file as `{"moment_id": <id>}` first if it is missing), keep every other entry (including the `streamer` and `voice` lists, which only the app writes: never add, change or remove an entry at a time listed in `streamer`, unless the streamer's request of this round is about that word), then run `check subs`.
 - Camera or content framing: edit `<WD>/layouts/<id>.json` as in step 5, or re-dispatch `layout-checker` with `<WD>`, the VOD path, the id and the streamer's remark.
 - Post title or description: edit only `post_title` / `post_description` in `<WD>/recipes/<id>.json`, in the clip language, then run `check recipe`. Its files are renamed in 6., after `diff`.
@@ -129,7 +132,7 @@ uv run python -m factory check subs "<vod>" <id>
 uv run python -m factory check recipe "<vod>" <id>
 ```
 
-**3. Moment bounds.** When the streamer changed a clip's start or end, also write the new first-span start or last-span end to that moment's `start` / `end` in `<WD>/moments.json`, extend or trim its `speakers` to match (as in step 5), then run `check moments`, so going back to the moments later keeps the change.
+**3. Moment bounds.** When the streamer changed a clip's start or end, run `factory cover` on the new bounds first (step 5), then write the new first-span start or last-span end to that moment's `start` / `end` in `<WD>/moments.json`, extend or trim its `speakers` to match (as in step 5), then run `check moments`, so going back to the moments later keeps the change.
 
 **4. Subtitles after a span change.** Whenever a recipe's spans changed, first remove the subtitle edits that point at words the clip no longer shows:
 

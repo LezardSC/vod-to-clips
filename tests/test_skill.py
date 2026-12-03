@@ -96,3 +96,23 @@ def test_hand_trimmed_moments_are_reread_in_the_validation_rounds():
     step5 = SKILL.split("## 5.")[1].split("## 6.")[0]
     assert "Edited by hand since the last round" in step5
     assert "moments.json" in step5.split("Edited by hand since the last round")[1]
+
+
+AGENTS = FIXTURES.parent.parent / ".claude" / "agents"
+
+
+def test_skill_mentions_instructions_and_cover():
+    assert "instructions.txt" in SKILL
+    assert "uv run python -m factory cover" in SKILL
+    # the selector and the editor are both handed the instructions file
+    for agent in ("clip-selector", "clip-editor"):
+        dispatches = [m.group() for m in re.finditer(rf"[Dd]ispatch (the )?`{agent}`[^.]*", SKILL)]
+        assert any("instructions" in d for d in dispatches), (agent, dispatches)
+
+
+def test_selector_follows_instructions_without_lowering_the_bar():
+    selector = (AGENTS / "clip-selector.md").read_text(encoding="utf-8")
+    assert "instructions.txt" in selector
+    assert "never lower the quality bar" in selector
+    assert "never propose a moment outside" in selector
+    assert "instructions.txt" in (AGENTS / "clip-editor.md").read_text(encoding="utf-8")
