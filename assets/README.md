@@ -19,7 +19,7 @@ fit = lambda w, h: src.resize((w, h), Image.LANCZOS)
 fit(128, 128).save("app/public/logo.png", optimize=True)     # app header and favicon
 fit(256, 256).save("assets/logo-256.png", optimize=True)     # READMEs
 # Windows installer: NSIS wants plain 24-bit BMPs at these exact sizes.
-for name, size, (side, pos) in (("nsis-header", (150, 57), (49, (97, 4))), ("nsis-sidebar", (164, 314), (132, (16, 40)))):
+for name, size, (side, pos) in (("nsis-header", (150, 57), (49, (4, 4))), ("nsis-sidebar", (164, 314), (132, (16, 40)))):
     canvas = Image.new("RGB", size, "white")
     canvas.paste(fit(side, side), pos, fit(side, side))
     canvas.save(f"app/src-tauri/icons/{name}.bmp")

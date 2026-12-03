@@ -26,7 +26,7 @@ describe("index.html", () => {
 
   it("shows_the_logo_beside_the_title", () => {
     const raw = readFileSync(join(import.meta.dirname, "../index.html"), "utf8");
-    expect(raw).toMatch(/<link rel="icon" type="image\/png" href="\/logo.png" \/>/);
+    expect(raw).toMatch(/<link rel="icon" type="image\/png" href="\/logo\.png" \/>/);
     const doc = new DOMParser().parseFromString(html, "text/html");
     const logo = doc.querySelector<HTMLImageElement>("header img.logo");
     expect(logo?.getAttribute("src")).toBe("/logo.png");

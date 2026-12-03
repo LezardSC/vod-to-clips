@@ -54,7 +54,7 @@ def test_logo_license_notice():
 def test_nsis_config_points_at_existing_images():
     conf = json.loads((ROOT / "app" / "src-tauri" / "tauri.bundle.windows.conf.json").read_text(encoding="utf-8"))
     nsis = conf["bundle"]["windows"]["nsis"]
-    expected = {"headerImage": "icons/nsis-header.bmp", "sidebarImage": "icons/nsis-sidebar.bmp", "installerIcon": "icons/icon.ico"}
+    expected = {"headerImage": "icons/nsis-header.bmp", "sidebarImage": "icons/nsis-sidebar.bmp", "installerIcon": "icons/icon.ico", "uninstallerIcon": "icons/icon.ico"}
     for key, path in expected.items():
         assert nsis.get(key) == path, key
         assert (ROOT / "app" / "src-tauri" / path).is_file(), path
@@ -68,3 +68,10 @@ def test_license_excludes_logo():
         text = (ROOT / readme).read_text(encoding="utf-8")
         assert "horzeau_" in text, readme
         assert 'src="assets/logo-256.png"' in text, readme
+
+
+def test_nsis_header_logo_sits_left():
+    # The NSIS template draws the header bitmap on the left of the page title, so the logo hugs its left edge.
+    with Image.open(ICONS / "nsis-header.bmp") as im:
+        left = Image.eval(im.convert("L"), lambda v: 255 if v < 250 else 0).getbbox()[0]
+    assert left <= 8
