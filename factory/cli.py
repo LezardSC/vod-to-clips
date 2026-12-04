@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import demo, page, prefs, prepare
+from . import coverage, demo, media, page, prefs, prepare
 from .checks import outside_vod_problems, recipe_problems
 from .extract import extract
 from .geometry import clip_to_vod, parse_clip_time
@@ -32,6 +32,17 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--twitch")
     pr.add_argument("--offset", type=float)
     pr.add_argument("--force", action="append", default=[])
+    pr.add_argument("--from", dest="start", type=float, help="process from this second of the file (default: start)")
+    pr.add_argument("--to", dest="end", type=float, help="process up to this second of the file (default: end)")
+    pr.add_argument("--instructions", help="the streamer's instructions for the agents (use --instructions=TEXT)")
+
+    s = sub.add_parser("duration", help="print the VOD's duration in seconds (no cache)")
+    s.add_argument("vod")
+
+    s = sub.add_parser("cover", help="transcribe the part of [start, end] (VOD seconds) not transcribed yet")
+    s.add_argument("vod")
+    s.add_argument("start", type=float)
+    s.add_argument("end", type=float)
 
     s = sub.add_parser("layouts", help="detect the screen layout (webcam, content) of each proposed moment")
     s.add_argument("vod")
@@ -134,7 +145,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_prepare(args, wd: WorkDir) -> int:
-    s = prepare.run(wd.vod, wd, args.twitch, args.offset, args.force)
+    span = None if args.start is None and args.end is None else (args.start, args.end)
+    try:
+        s = prepare.run(wd.vod, wd, args.twitch, args.offset, args.force, span=span, instructions=args.instructions)
+    except prepare.RangeError as e:
+        print(str(e), file=sys.stderr)
+        return 2
     print(prepare.summary(s))
     # Machine-read by the skill and the GUI (stdout contract): never translated.
     print(f"Clip language: {wd.language()}")
@@ -368,6 +384,9 @@ def _cmd_edit(args, wd: WorkDir) -> int:
         return 2
     try:
         nxt = apply_edit(wd, i, edit)
+        if nxt == "render" and edit.op == "trim":  # a longer clip may reach a part the streamer did not process
+            spans = load_json(Recipe, wd.recipe(i)).spans
+            coverage.cover(wd, spans[0].start, spans[-1].end)
         if nxt == "render":
             render_clip(wd, i)
         elif nxt == "retitle":
@@ -396,10 +415,13 @@ def _cmd_trim_moment(args, wd: WorkDir) -> int:
     saved = {p: p.read_text(encoding="utf-8") if p.exists() else None for p in (wd.moments, wd.layout_src(args.id))}
     try:
         trim_moment(wd, args.id, TrimEdit(op="trim", start=args.start, end=args.end))
-        moment = page.build_assets(wd, only=args.id)["moments"][0]
     except (EditError, SchemaError) as e:  # refused: nothing was written
         print(str(e), file=sys.stderr)
         return 2
+    try:
+        trimmed = next(m for m in load_json(MomentList, wd.moments).moments if m.id == args.id)
+        coverage.cover(wd, trimmed.start, trimmed.end)  # a longer moment may reach a part not transcribed yet
+        moment = page.build_assets(wd, only=args.id)["moments"][0]
     except Exception as e:  # the media could not be made, a locked file included
         for path, text in saved.items():
             if text is not None:
@@ -540,6 +562,12 @@ def _cmd_check(args, wd: WorkDir) -> int:
         ml = _load_moments(wd)
         if ml is None:
             return 2
+        bare = [m.id for m in ml.moments if wd.is_done("transcribe") and not coverage.is_covered(wd, m.start, m.end)]
+        if bare:
+            print(tr(f"moment(s) {', '.join(map(str, bare))} hors de la partie transcrite : lancer `factory cover` d'abord",
+                     f"moment(s) {', '.join(map(str, bare))} outside the transcribed part: run `factory cover` first"),
+                  file=sys.stderr)
+            return 2
         print(f"OK: {len(ml.moments)} moments")
         return 0
     if args.id is None:
@@ -563,6 +591,15 @@ def _cmd_check(args, wd: WorkDir) -> int:
 def _cmd_prefs(args, wd: WorkDir) -> int:
     print(wd.prefs().model_dump_json(indent=2))
     print(f"snapshot: {'yes' if wd.preferences.exists() else 'no'}")
+    return 0
+
+
+def _cmd_cover(args, wd: WorkDir) -> int:
+    pieces = coverage.cover(wd, args.start, args.end)
+    for a, b in pieces:
+        print(f"transcribed: {a:.1f}-{b:.1f}")
+    if not pieces:
+        print("covered")
     return 0
 
 
@@ -628,7 +665,7 @@ COMMANDS = {"prepare": _cmd_prepare, "layouts": _cmd_layouts, "page": _cmd_page,
             "extract": _cmd_extract, "prefs": _cmd_prefs, "render": _cmd_render, "check": _cmd_check, "subs": _cmd_subs, "words": _cmd_words,
             "retranscribe": _cmd_retranscribe, "cliptime": _cmd_cliptime, "frames": _cmd_frames,
             "demo-snapshot": _cmd_demo_snapshot, "clips": _cmd_clips, "retire": _cmd_retire,
-            "retitle": _cmd_retitle, "diff": _cmd_diff, "edit": _cmd_edit, "trim-moment": _cmd_trim_moment, "history": _cmd_history, "prune-subs": _cmd_prune_subs}
+            "retitle": _cmd_retitle, "diff": _cmd_diff, "edit": _cmd_edit, "trim-moment": _cmd_trim_moment, "cover": _cmd_cover, "history": _cmd_history, "prune-subs": _cmd_prune_subs}
 
 
 _FORCE_STEPS = {"prepare": STEPS, "layouts": ["layouts"]}
@@ -658,6 +695,9 @@ def main(argv: list[str] | None = None, work_root: Path | None = None) -> int:
     if not vod.exists():
         print(tr(f"VOD introuvable : {vod}", f"VOD not found: {vod}"), file=sys.stderr)
         return 2
+    if args.cmd == "duration":
+        print(media.probe(vod).duration)
+        return 0
     # Only prepare makes a cache: the other commands need one and must not leave an empty one behind.
     wd = WorkDir(vod, root=work_root) if args.cmd == "prepare" else WorkDir.existing(vod, root=work_root)
     if wd is None and args.cmd == "history" and args.action == "finish":

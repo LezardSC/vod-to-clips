@@ -270,6 +270,7 @@ export function createDemo(opts: {
       await play([["setup_progress", { step: "SyncPython", fraction: 1 }]]);
     },
     startJob: () => job(),
+    vodDuration: async () => 5 * 3600 + 42 * 60 + 10,
     sendMessage: async (text) => {
       if (phase.kind === "Reviewing" && text.startsWith("Clip changes:")) return reviewRound();
       const reply: Emit = ["say", "OK, I adjusted the moments."];

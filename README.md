@@ -12,7 +12,7 @@ It is a Windows and Linux (Ubuntu/Debian) app that drives [Claude Code](https://
 
 ## How it works
 
-1. **Pick your VOD**, the video file OBS recorded, and optionally paste its Twitch link. The link brings in the chat, which helps find the moments and lets clips show chat messages.
+1. **Pick your VOD**, the video file OBS recorded, and optionally paste its Twitch link. The link brings in the chat, which helps find the moments and lets clips show chat messages. You can also give the AI a first instruction ("mostly the funny moments", "focus on the Elden Ring part") and process only part of the VOD ("from 3:00:00 to the end"): only that part is transcribed, which saves time.
 
    ![Pick your VOD](docs/screenshots/pick-vod.png)
 

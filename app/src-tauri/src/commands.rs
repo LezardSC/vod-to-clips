@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::claude_status::{self, ClaudeStatus};
 use crate::lang::{self, Lang, tr};
-use crate::pipeline::{Config, Event, Pipeline, Sink, Start};
+use crate::pipeline::{Config, Event, Pipeline, Sink, Start, StartOptions};
 use crate::prefs;
 use crate::setup::{self, Manifest, Tools};
 use crate::tr_fmt;
@@ -111,11 +111,33 @@ pub fn start_job(
     state: State<'_, AppState>,
     vod: String,
     twitch: Option<String>,
+    instructions: Option<String>,
+    from: Option<f64>,
+    to: Option<f64>,
 ) -> Result<(), String> {
     let twitch = twitch
         .map(|t| t.trim().to_owned())
         .filter(|t| !t.is_empty());
-    pipeline(&app, &state)?.start_job(vod, twitch)
+    let instructions = instructions
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty());
+    let opts = StartOptions {
+        instructions,
+        from,
+        to,
+    };
+    pipeline(&app, &state)?.start_job(vod, twitch, opts)
+}
+
+/// The picked VOD's duration in seconds (VOD screen); `None` when it cannot be read.
+#[tauri::command]
+pub async fn vod_duration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vod: String,
+) -> Result<Option<f64>, String> {
+    let p = pipeline(&app, &state)?;
+    blocking(move || Ok(p.vod_duration(vod))).await
 }
 
 #[tauri::command]

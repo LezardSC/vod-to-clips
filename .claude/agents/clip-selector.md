@@ -13,9 +13,11 @@ The only shell commands you may run are the `uv run python -m factory ...` ones 
 
 ## Input
 
-You are given a work directory `<WD>`, the VOD path and the clip language (`fr` or `en`): the language the streamer speaks; everything you write for viewers is in it. In `<WD>/timeline/` there are `chunk_XX.md` files covering the whole VOD in order, with 1 minute of overlap between chunks. Each 30 s window shows: peak loudness, chat activity, signal hints (`chat_burst`, `chat_laugh`, `loud`, `voice_solo`), the transcript with timestamps, and chat messages. Times are `HH:MM:SS` in the local VOD file. Chat messages marked `(streamer)` were typed by the streamer.
+You are given a work directory `<WD>`, the VOD path, the clip language (`fr` or `en`): the language the streamer speaks; everything you write for viewers is in it, and sometimes the path of the streamer's instructions file (`<WD>/instructions.txt`). In `<WD>/timeline/` there are `chunk_XX.md` files covering the processed part of the VOD in order (the whole VOD unless the streamer chose a part: the first chunk's header says where it starts), with 1 minute of overlap between chunks. Each 30 s window shows: peak loudness, chat activity, signal hints (`chat_burst`, `chat_laugh`, `loud`, `voice_solo`), the transcript with timestamps, and chat messages. Times are `HH:MM:SS` in the local VOD file. Chat messages marked `(streamer)` were typed by the streamer.
 
 If you need word-level timing, get it with `factory words` (see Commands).
+
+**Instructions.** When given `instructions.txt`, read it first. It holds the streamer's preferences on which moments to favour: a kind of moment, a topic, a game, a part of the stream. Favour the moments that match. Instructions never lower the quality bar: when nothing that matches clears it, propose the good moments you found anyway, and say in your report that nothing matched. Only the processed part has a transcript: never propose a moment outside the times the timeline covers.
 
 ## What makes a good moment
 

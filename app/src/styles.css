@@ -102,3 +102,7 @@ dialog.prefs .buttons { display: flex; justify-content: flex-end; gap: 0.5rem; m
 .preview .content { background: #35577a; }
 .preview .sub { position: absolute; left: 4px; right: 4px; text-align: center; line-height: 1; white-space: nowrap;
   text-shadow: -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000; }
+.hint { font-size: 0.85rem; color: #555; max-width: 46rem; }
+.count { font-size: 0.8rem; color: #777; }
+#instructions { width: 100%; max-width: 46rem; font: inherit; resize: vertical; }
+.clock { width: 6rem; }
