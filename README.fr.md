@@ -12,7 +12,7 @@ C'est une appli Windows et Linux (Ubuntu/Debian) qui pilote [Claude Code](https:
 
 ## Comment ça marche
 
-1. **Choisis ta VOD**, le fichier vidéo enregistré par OBS, et colle son lien Twitch si tu l'as. Le lien ramène le chat, qui aide à trouver les moments et permet d'afficher des messages du chat dans les clips.
+1. **Choisis ta VOD**, le fichier vidéo enregistré par OBS, et colle son lien Twitch si tu l'as. Le lien ramène le chat, qui aide à trouver les moments et permet d'afficher des messages du chat dans les clips. Tu peux aussi donner une première consigne à l'IA (« plutôt les moments drôles », « concentre-toi sur la partie Elden Ring ») et ne traiter qu'une partie de la VOD (« de 3:00:00 à la fin ») : seule cette partie est transcrite, ce qui fait gagner du temps.
 
    ![Choisir la VOD](docs/screenshots/pick-vod.png)
 

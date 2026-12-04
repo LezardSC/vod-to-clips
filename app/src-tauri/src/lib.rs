@@ -52,6 +52,7 @@ pub fn run() {
             commands::open_claude_login,
             commands::run_setup,
             commands::start_job,
+            commands::vod_duration,
             commands::send_message,
             commands::confirm_selection,
             commands::resume_job,

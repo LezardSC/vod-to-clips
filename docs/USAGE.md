@@ -34,7 +34,7 @@ Then in Claude Code:
 
 ## Steps
 
-1. **Preparation** (10 to 30 min the first time): audio, Whisper transcription on the GPU, chat, alignment. Running `/clips` again on the same VOD does not redo this work.
+1. **Preparation** (10 to 30 min the first time): audio, Whisper transcription on the GPU, chat, alignment. Running `/clips` again on the same VOD does not redo this work. In the app, the start screen also takes **instructions for the AI** (free text: the kind of moments to favour, what to focus on) and an optional **part to process** (`from` / `to`, in the video file's time, not the Twitch live time). Only that part is transcribed and searched; a moment you take outside it later (a new moment, a longer trim) gets its missing piece transcribed on the fly. Reopening a VOD with these fields empty keeps the earlier instructions and part.
 2. **Validation page** in your browser: a video preview, the image of the vertical render and the proposed hook for each moment. In the app's validation screen (not this browser page), each moment also has the same **Start / End** buttons as the Trim tab of a finished clip (−0.5, −0.1, +0.1, +0.5 s): if a moment should be a little longer or shorter, you see it there and fix it without asking Claude. The preview and the image are made again once you stop clicking.
 3. **You answer in Claude**, in plain words: "keep 1, 3 and 5; start 3 ten seconds earlier; on 2 the camera is bottom left".
 4. **Finished clips** in `d:/clips/<date>/`:

@@ -136,6 +136,7 @@ class WorkDir:
         self.hints = d / "hints.json"
         self.moments = d / "moments.json"
         self.state = d / "state.json"
+        self.instructions = d / "instructions.txt"  # the streamer's instructions for the agents (prepare)
         self.rendered = d / "rendered.json"
         self.preferences = d / "preferences.json"  # snapshot taken when editing starts (factory.prefs.snapshot)
         # Subdirectories are created once, here, not as a side effect of reading an attribute.
@@ -211,6 +212,16 @@ class WorkDir:
     def mark_done(self, step: str, **meta) -> None:
         st = self._load_state()
         st[step] = {"done": True, **meta}
+        self._save_state(st)
+
+    def selection(self) -> tuple[float, float] | None:
+        """The part of the VOD the streamer asked to process, or None for the whole VOD."""
+        sel = self._load_state().get("selection")
+        return None if sel is None else (sel["from"], sel["to"])
+
+    def set_selection(self, start: float, end: float) -> None:
+        st = self._load_state()
+        st["selection"] = {"from": start, "to": end}
         self._save_state(st)
 
     def reset(self, step: str) -> None:

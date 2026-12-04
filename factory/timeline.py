@@ -38,16 +38,18 @@ def _window(start: float, end: float, segments: list[Segment], loud_db: np.ndarr
 
 def write_chunks(out_dir: Path, segments: list[Segment], loud_db: np.ndarray, hop: float,
                  chat: list[ChatMessage], hints: list[Hint], chunk_minutes: int = 20,
-                 overlap_minutes: int = 1, window_s: int = 30) -> list[Path]:
+                 overlap_minutes: int = 1, window_s: int = 30, start: float = 0.0,
+                 end: float | None = None) -> list[Path]:
+    """Chunks of [start, end] (the whole VOD by default): the selector only sees that part."""
     out_dir = Path(out_dir)
     for old in out_dir.glob("chunk_*.md"):
         old.unlink()
-    duration = len(loud_db) * hop
+    first, last = start, min(len(loud_db) * hop, end if end is not None else len(loud_db) * hop)
     size, overlap = chunk_minutes * 60, overlap_minutes * 60
     paths = []
-    for i in range(int(np.ceil(duration / size))):
-        start = max(0, i * size - overlap)
-        end = min(duration, (i + 1) * size)
+    for i in range(int(np.ceil((last - first) / size))):
+        start = max(first, first + i * size - overlap)
+        end = min(last, first + (i + 1) * size)
         parts = [f"# Chunk {i + 1:02d} — {fmt(start)} → {fmt(end)}"]
         t = start
         while t < end:

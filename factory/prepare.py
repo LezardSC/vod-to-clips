@@ -7,9 +7,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import align, chat, hints, media, timeline, transcribe, transcript
+from . import align, chat, coverage, hints, media, timeline, transcribe, transcript
 from .lang import lang, tr
-from .paths import WorkDir
+from .paths import WorkDir, write_atomic
 
 # Shown on stderr while a step runs: the GUI turns these lines into live progress.
 _STEP_LABELS = {
@@ -27,6 +27,10 @@ _STEP_LABELS = {
 
 def step_label(step: str) -> str:
     return tr(*_STEP_LABELS[step])
+
+
+class RangeError(ValueError):
+    """The part of the VOD asked for does not fit in it."""
 
 
 STEPS = ["probe", "audio", "loudness", "transcribe", "chat", "align", "hints", "timeline"]
@@ -84,6 +88,10 @@ class _Run:
     info: media.VodInfo | None = None
     language: str | None = None  # the VOD's recorded language, kept when an earlier step forces a new transcript
 
+    def selection(self) -> tuple[float, float]:
+        """The part to transcribe and to show the selector: the streamer's range, else the whole VOD."""
+        return self.wd.selection() or (0.0, self.info.duration)
+
     @property
     def two_tracks(self) -> bool:
         return self.info.audio_streams >= 2
@@ -112,8 +120,12 @@ def _step_transcribe(r: _Run) -> dict:
     src = r.wd.audio_voice if r.two_tracks else r.wd.audio_mix
     media.normalize_speech(src, r.wd.audio_speech)
     language = r.language or lang()
-    device = transcribe.transcribe(r.wd.audio_speech, r.wd.transcript, language=language)
-    return {"source": "voice" if r.two_tracks else "mix", "device": device, "normalized": True, "language": language}
+    start, end = r.selection()
+    whole = (start, end) == (0.0, r.info.duration)
+    span = {} if whole else {"start": start, "end": end}  # the whole VOD as before: the transcript streams to disk
+    device = transcribe.transcribe(r.wd.audio_speech, r.wd.transcript, language=language, **span)
+    return {"source": "voice" if r.two_tracks else "mix", "device": device, "normalized": True, "language": language,
+            "intervals": [[start, end]]}
 
 
 def _step_chat(r: _Run) -> dict:
@@ -163,17 +175,19 @@ def _step_align(r: _Run) -> dict:
 def _step_hints(r: _Run) -> dict:
     loud, hop = load_db(r.wd.loudness)
     voice = load_db(r.wd.voice_loudness)[0] if r.two_tracks else None
-    hs = hints.compute(loud, hop, chat.load_messages(r.wd.chat), voice)
+    start, end = r.selection()
+    hs = [h for h in hints.compute(loud, hop, chat.load_messages(r.wd.chat), voice) if start <= h.t < end]
     r.wd.hints.write_text(json.dumps([asdict(h) for h in hs]))
-    return {"count": len(hs)}
+    return {"count": len(hs), "range": [start, end]}
 
 
 def _step_timeline(r: _Run) -> dict:
     loud, hop = load_db(r.wd.loudness)
     hs = [hints.Hint(**h) for h in json.loads(r.wd.hints.read_text())]
+    start, end = r.selection()
     paths = timeline.write_chunks(r.wd.timeline_dir, transcript.load(r.wd.transcript), loud, hop,
-                                  chat.load_messages(r.wd.chat), hs)
-    return {"chunks": len(paths)}
+                                  chat.load_messages(r.wd.chat), hs, start=start, end=end)
+    return {"chunks": len(paths), "range": [start, end]}
 
 
 _STEP_FUNCS = {"probe": _step_probe, "audio": _step_audio, "loudness": _step_loudness,
@@ -182,7 +196,36 @@ _STEP_FUNCS = {"probe": _step_probe, "audio": _step_audio, "loudness": _step_lou
 assert list(_STEP_FUNCS) == STEPS
 
 
-def run(vod: Path, wd: WorkDir, twitch: str | None, offset: float | None, force: list[str]) -> dict:
+def clock(t: float) -> str:
+    s = int(round(t))
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def _check_span(span: tuple[float | None, float | None], duration: float) -> tuple[float, float]:
+    start = 0.0 if span[0] is None else float(span[0])
+    end = duration if span[1] is None else float(span[1])
+    if not 0 <= start < end <= duration + 0.5:
+        raise RangeError(tr(f"partie demandée invalide ({clock(start)} → {clock(end)}) : la VOD dure {clock(duration)}",
+                            f"invalid part asked for ({clock(start)} → {clock(end)}): the VOD lasts {clock(duration)}"))
+    return start, min(end, duration)
+
+
+def _grow(r: _Run) -> None:
+    """A VOD transcribed before: transcribe what the selection adds (never redoing a word), and rebuild the hints
+    and timeline when the selection moved."""
+    wd, (start, end) = r.wd, r.selection()
+    if wd.is_done("transcribe") and coverage.missing(coverage.covered(wd), start, end):
+        print(f"{step_label('transcribe')}…", file=sys.stderr, flush=True)
+        coverage.cover(wd, start, end)
+    for step in ("hints", "timeline"):
+        if wd.is_done(step) and wd.meta(step).get("range", [0.0, r.info.duration]) != [start, end]:
+            wd.reset(step)
+
+
+def run(vod: Path, wd: WorkDir, twitch: str | None, offset: float | None, force: list[str],
+        span: tuple[float | None, float | None] | None = None, instructions: str | None = None) -> dict:
+    """`span`: the part to process (None ends = start / end of the VOD); None keeps the earlier choice.
+    `instructions`: the streamer's instructions for the agents; None keeps the earlier ones."""
     stale = _stale_chat_step(wd, twitch, offset)
     if stale:
         force = [*force, stale]
@@ -201,9 +244,16 @@ def run(vod: Path, wd: WorkDir, twitch: str | None, offset: float | None, force:
             wd.mark_done(step, **meta)
         if step == "probe":
             r.info = media.VodInfo.load(wd.info)
+            if span is not None and span != (None, None):
+                wd.set_selection(*_check_span(span, r.info.duration))
+            if instructions and instructions.strip():
+                write_atomic(wd.instructions, instructions)
+        elif step == "loudness":
+            _grow(r)  # before `transcribe`, so a new range is transcribed piece by piece, not from scratch
 
     return {"info": asdict(r.info), "transcribe": wd.meta("transcribe"), "chat": chat_status(wd),
-            "hints": wd.meta("hints").get("count"), "chunks": wd.meta("timeline").get("chunks")}
+            "hints": wd.meta("hints").get("count"), "chunks": wd.meta("timeline").get("chunks"),
+            "selection": wd.selection()}
 
 
 def summary(s: dict) -> str:
@@ -222,4 +272,8 @@ def summary(s: dict) -> str:
         tr(f"Indices : {s['hints']} — chronologie : {s['chunks']} fichier(s)",
            f"Hints: {s['hints']} — timeline: {s['chunks']} file(s)"),
     ]
+    sel = s.get("selection")
+    if sel and (sel[0] > 0 or sel[1] < info["duration"]):
+        lines.append(tr(f"Partie traitée : {clock(sel[0])} → {clock(sel[1])}",
+                        f"Processed part: {clock(sel[0])} → {clock(sel[1])}"))
     return "\n".join(lines)

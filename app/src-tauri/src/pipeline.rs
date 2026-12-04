@@ -446,8 +446,19 @@ impl Pipeline {
 
     /// Prepares the VOD, then starts the conversation, or offers the choice of where to resume
     /// (`Event::Resume`) when the VOD's work cache already has moments or rendered clips.
-    pub fn start_job(&self, vod: String, twitch: Option<String>) -> Result<(), String> {
-        self.spawn(move |inner| inner.run_job(vod, twitch))
+    pub fn start_job(
+        &self,
+        vod: String,
+        twitch: Option<String>,
+        opts: StartOptions,
+    ) -> Result<(), String> {
+        self.spawn(move |inner| inner.run_job(vod, twitch, opts))
+    }
+
+    /// The VOD's duration in seconds, for the VOD screen; `None` when it cannot be read.
+    pub fn vod_duration(&self, vod: String) -> Option<f64> {
+        let out = self.inner.untracked(&["duration".to_owned(), vod]).ok()?;
+        out.trim().parse().ok()
     }
 
     /// Sends the user's message to the conversation.
@@ -683,7 +694,12 @@ impl Inner {
         self.lock().job.clone().expect("a job is running")
     }
 
-    fn run_job(&self, vod: String, twitch: Option<String>) -> Result<Outcome, Failure> {
+    fn run_job(
+        &self,
+        vod: String,
+        twitch: Option<String>,
+        opts: StartOptions,
+    ) -> Result<Outcome, Failure> {
         let previous = {
             let mut st = self.lock();
             st.hand_edited.clear();
@@ -694,11 +710,7 @@ impl Inner {
             self.history_quietly("finish", &previous);
         }
         self.set_phase(Phase::Preparing);
-        let mut args = vec!["prepare".to_owned(), vod.clone()];
-        if let Some(link) = &twitch {
-            args.extend(["--twitch".to_owned(), link.clone()]);
-        }
-        let out = self.factory(&args)?;
+        let out = self.factory(&prepare_args(&vod, twitch.as_deref(), &opts))?;
         if self.cancelled() {
             return Ok(Outcome::rest(Phase::Idle));
         }
@@ -1271,6 +1283,35 @@ fn cannot_read_clips() -> &'static str {
     )
 }
 
+/// What the streamer gave on the VOD screen besides the file and the Twitch link.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StartOptions {
+    /// Free-text instructions for the agents; `prepare` writes them to the work dir.
+    pub instructions: Option<String>,
+    /// The part of the file to process, in seconds; `None` = its start / end.
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+}
+
+/// `factory prepare`'s arguments. The instructions are one `--instructions=…` element: never through a shell or a
+/// batch file, and text starting with `-` is not read as a flag.
+fn prepare_args(vod: &str, twitch: Option<&str>, opts: &StartOptions) -> Vec<String> {
+    let mut args = vec!["prepare".to_owned(), vod.to_owned()];
+    if let Some(link) = twitch {
+        args.extend(["--twitch".to_owned(), link.to_owned()]);
+    }
+    if let Some(from) = opts.from {
+        args.extend(["--from".to_owned(), format!("{from:.3}")]);
+    }
+    if let Some(to) = opts.to {
+        args.extend(["--to".to_owned(), format!("{to:.3}")]);
+    }
+    if let Some(text) = &opts.instructions {
+        args.push(format!("--instructions={text}"));
+    }
+    args
+}
+
 fn start_prompt(vod: &str, twitch: Option<&str>, lang: Lang, start: Option<Start>) -> String {
     let mut flags = format!(" --gui --lang {}", lang.code());
     if let Some(start) = start {
@@ -1523,8 +1564,12 @@ mod tests {
     fn prepare_runs_before_claude() {
         let env = Env::new(&[]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), Some("https://www.twitch.tv/videos/1".into()))
-            .unwrap();
+        p.start_job(
+            vod(),
+            Some("https://www.twitch.tv/videos/1".into()),
+            StartOptions::default(),
+        )
+        .unwrap();
         let events = until_rest(&rx);
         assert_eq!(phases(&events)[0], Phase::Preparing);
         let log = env.log();
@@ -1545,7 +1590,7 @@ mod tests {
     fn moments_emitted_on_validate_step() {
         let env = Env::new(&[]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let events = until_rest(&rx);
         let moments = events
             .iter()
@@ -1572,7 +1617,7 @@ mod tests {
             ("FAKE_FIXTURE_RESUME", turn1.as_str()),
         ]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let events = until_rest(&rx);
         let ph = phases(&events);
         let editing = ph.iter().position(|p| *p == Phase::Editing).unwrap();
@@ -1606,7 +1651,7 @@ mod tests {
             ("FAKE_FACTORY", "render_fail"),
         ]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let events = until_rest(&rx);
         let calls = env.claude_calls();
         assert_eq!(calls.len(), 2, "{calls:?}");
@@ -1625,7 +1670,7 @@ mod tests {
             let pid_file = probe.dir.path().join("child.pid");
             let env = Env::new(&[(var, value), ("FAKE_PID_FILE", &path_str(&pid_file))]);
             let (p, rx) = env.pipeline();
-            p.start_job(vod(), None).unwrap();
+            p.start_job(vod(), None, StartOptions::default()).unwrap();
             std::thread::sleep(Duration::from_millis(800));
             p.cancel();
             let events = until_rest(&rx);
@@ -1636,7 +1681,7 @@ mod tests {
                 "{var}: grandchild still running"
             );
             // Nothing runs any more: a new job may start.
-            assert!(p.start_job(vod(), None).is_ok());
+            assert!(p.start_job(vod(), None, StartOptions::default()).is_ok());
             p.cancel();
             until_rest(&rx);
         }
@@ -1647,7 +1692,7 @@ mod tests {
         let mut env = Env::new(&[]);
         {
             let (p, rx) = env.pipeline();
-            p.start_job(vod(), None).unwrap();
+            p.start_job(vod(), None, StartOptions::default()).unwrap();
             assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
         }
         // The app is closed and reopened on the same VOD, which now has moments.
@@ -1682,7 +1727,7 @@ mod tests {
         std::fs::write(&empty, r#"{"vod":"x","offset":null,"moments":[]}"#).unwrap();
         let env = Env::new(&[("FAKE_MOMENTS", &path_str(&empty))]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let events = until_rest(&rx);
         assert_eq!(last_phase(&events), Phase::Done);
         let message = events
@@ -1701,7 +1746,7 @@ mod tests {
     fn vod_path_with_spaces_and_accents_reaches_factory_intact() {
         let env = Env::new(&[]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         until_rest(&rx);
         let log = env.log();
         if cfg!(windows) {
@@ -1830,7 +1875,7 @@ mod tests {
         let added = path_str(&fixtures().join("stream_add_moment.jsonl"));
         let env = Env::new(&[("FAKE_FIXTURE_RESUME", added.as_str())]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
         p.send_message("il y a un bon moment vers 2:28:20".into())
             .unwrap();
@@ -1845,7 +1890,7 @@ mod tests {
         let turn1 = path_str(&fixtures().join("stream_turn1.jsonl"));
         let env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let events = until_rest(&rx);
         assert_eq!(moments_events(&events), 0, "{events:?}");
         assert_eq!(last_phase(&events), Phase::Selecting);
@@ -1858,7 +1903,7 @@ mod tests {
         let env = Env::new(&[("FAKE_FIXTURE", turn1.as_str())]);
         std::fs::write(env.work().join("moments.json"), "{}").unwrap();
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let events = until_rest(&rx);
         assert_eq!(moments_events(&events), 1, "{events:?}");
     }
@@ -1868,7 +1913,7 @@ mod tests {
         // Announcing "busy" in the Validating phase sent the app back to the validation screen.
         let env = Env::new(&[]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         assert_eq!(last_phase(&until_rest(&rx)), Phase::Validating);
         p.confirm_selection(vec![1, 3]).unwrap();
         let events = until_rest(&rx);
@@ -1889,7 +1934,7 @@ mod tests {
         let stopped = path_str(&fixtures().join("stream_edit_stopped.jsonl"));
         let env = Env::new(&[("FAKE_FIXTURE_RESUME", stopped.as_str())]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         until_rest(&rx);
         p.confirm_selection(vec![1]).unwrap();
         let events = until_rest(&rx);
@@ -1906,7 +1951,7 @@ mod tests {
     fn chat_turn_announces_busy_before_it_rests() {
         let env = Env::new(&[]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         until_rest(&rx);
         p.send_message("il y a un bon moment".into()).unwrap();
         let events = until_rest(&rx);
@@ -1943,7 +1988,7 @@ mod tests {
     fn message_starting_with_a_dash_is_not_a_flag() {
         let env = Env::new(&[]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         until_rest(&rx);
         p.send_message("-p move moment 2".into()).unwrap();
         until_rest(&rx);
@@ -1956,12 +2001,76 @@ mod tests {
         let env = Env::new(&[]);
         let (p, rx) = env.pipeline();
         p.set_lang(Lang::En);
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         until_rest(&rx);
         let log = env.log();
         assert!(log.contains("FACTORY_LANG=en"), "{log}");
         assert!(log.contains("CLAUDE_FACTORY_LANG=en"), "{log}");
         assert!(!log.contains("FACTORY_LANG=fr"), "{log}");
+    }
+
+    #[test]
+    fn prepare_args_carry_range_and_instructions() {
+        let opts = StartOptions {
+            instructions: Some(
+                "-- \"50%\" & co
+line 2"
+                    .into(),
+            ),
+            from: Some(3600.0),
+            to: None,
+        };
+        assert_eq!(
+            prepare_args("v.mp4", None, &opts),
+            [
+                "prepare",
+                "v.mp4",
+                "--from",
+                "3600.000",
+                "--instructions=-- \"50%\" & co
+line 2"
+            ]
+        );
+    }
+
+    #[test]
+    fn prepare_args_without_options_are_unchanged() {
+        assert_eq!(
+            prepare_args(
+                "v.mp4",
+                Some("https://www.twitch.tv/videos/1"),
+                &StartOptions::default()
+            ),
+            [
+                "prepare",
+                "v.mp4",
+                "--twitch",
+                "https://www.twitch.tv/videos/1"
+            ]
+        );
+    }
+
+    #[test]
+    fn instructions_and_range_go_to_prepare_not_to_claude() {
+        let env = Env::new(&[]);
+        let (p, rx) = env.pipeline();
+        p.set_lang(Lang::En);
+        let opts = StartOptions {
+            instructions: Some("funny".into()),
+            from: Some(60.0),
+            to: Some(120.0),
+        };
+        p.start_job(vod(), None, opts).unwrap();
+        until_rest(&rx);
+        // The fake logs one argument per line on Linux and a spaced line on Windows.
+        let log = env.log().split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(log.contains("--from 60.000"), "{log}");
+        assert!(log.contains("--to 120.000"), "{log}");
+        assert!(log.contains("--instructions=funny"), "{log}");
+        assert_eq!(
+            env.claude_calls(),
+            [format!("/clips \"{}\" --gui --lang en|", vod())]
+        );
     }
 
     #[test]
@@ -1990,7 +2099,7 @@ mod tests {
         let env = Env::new(&[]);
         let (p, rx) = env.pipeline();
         p.set_lang(Lang::En);
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         until_rest(&rx);
         assert_eq!(
             env.claude_calls(),
@@ -2031,7 +2140,7 @@ mod tests {
             ("FAKE_FIXTURE_RESUME", error.as_str()),
         ]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let events = until_rest(&rx);
         assert_eq!(last_phase(&events), Phase::Done);
         let files = events
@@ -2049,7 +2158,7 @@ mod tests {
         let error = path_str(&fixtures().join("stream_error.jsonl"));
         let env = Env::new(&[("FAKE_FIXTURE", error.as_str())]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let f = failure(&until_rest(&rx));
         assert_eq!(f.reason, FailReason::Claude);
         assert!(
@@ -2095,7 +2204,7 @@ mod tests {
                 let _ = tx.lock().unwrap().send(e);
             }),
         );
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let f = failure(&until_rest(&rx));
         assert_eq!(f.reason, FailReason::Factory);
         assert!(!f.message.contains('\n'), "{}", f.message);
@@ -2111,8 +2220,8 @@ mod tests {
             ("FAKE_PID_FILE", &path_str(&pid_file)),
         ]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
-        assert!(p.start_job(vod(), None).is_err());
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
+        assert!(p.start_job(vod(), None, StartOptions::default()).is_err());
         assert!(p.send_message("salut".into()).is_err());
         p.cancel();
         until_rest(&rx);
@@ -2140,7 +2249,7 @@ mod tests {
     /// Starts the job on a VOD with earlier work and waits for the choice.
     fn choosing(env: &Env) -> (Pipeline, Receiver<Event>) {
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         assert_eq!(last_phase(&until_rest(&rx)), Phase::Choosing);
         (p, rx)
     }
@@ -2150,7 +2259,7 @@ mod tests {
         let mut env = Env::new(&[]);
         env.set_clips(ONE_CLIP);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let events = until_rest(&rx);
         assert!(
             events.contains(&Event::Resume {
@@ -2168,7 +2277,7 @@ mod tests {
         let mut env = Env::new(&[]);
         env.set_clips(r#"{"moments":0,"clips":[]}"#);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         let events = until_rest(&rx);
         assert!(!events.iter().any(|e| matches!(e, Event::Resume { .. })));
         let calls = env.claude_calls();
@@ -2432,7 +2541,7 @@ mod tests {
             ("FAKE_PID_FILE", &path_str(&pid_file)),
         ]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         assert_eq!(p.edit_clip(1, "{}".into()).unwrap_err(), busy());
         assert_eq!(p.undo_clip(1).unwrap_err(), busy());
         assert_eq!(p.trim_moment(1, 0.0, 0.1).unwrap_err(), busy());
@@ -2581,7 +2690,7 @@ mod tests {
     fn start_job_finishes_leftover_history() {
         let env = Env::new(&[]);
         let (p, rx) = env.pipeline();
-        p.start_job(vod(), None).unwrap();
+        p.start_job(vod(), None, StartOptions::default()).unwrap();
         until_rest(&rx);
         let calls = factory_calls(&env);
         let prepare = calls.iter().position(|c| c.starts_with("prepare")).unwrap();
@@ -2592,7 +2701,8 @@ mod tests {
         assert!(prepare < finish, "{calls:?}");
         // A job on another VOD finishes the first one's history before preparing.
         let other = format!("{}2.mp4", vod());
-        p.start_job(other.clone(), None).unwrap();
+        p.start_job(other.clone(), None, StartOptions::default())
+            .unwrap();
         until_rest(&rx);
         let calls = factory_calls(&env);
         let first = calls

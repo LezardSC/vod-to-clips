@@ -58,7 +58,9 @@ export const realApi = {
   claudeStatus: () => invoke<ClaudeStatus>("claude_status"),
   openClaudeLogin: () => invoke<void>("open_claude_login"),
   runSetup: () => invoke<void>("run_setup"),
-  startJob: (vod: string, twitch: string | null) => invoke<void>("start_job", { vod, twitch }),
+  startJob: (vod: string, twitch: string | null, instructions: string | null, from: number | null, to: number | null) =>
+    invoke<void>("start_job", { vod, twitch, instructions, from, to }),
+  vodDuration: (vod: string) => invoke<number | null>("vod_duration", { vod }),
   sendMessage: (text: string) => invoke<void>("send_message", { text }),
   confirmSelection: (ids: number[]) => invoke<void>("confirm_selection", { ids }),
   resumeJob: (start: "new" | "moments" | "clips") => invoke<void>("resume_job", { start }),

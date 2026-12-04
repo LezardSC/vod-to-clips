@@ -168,3 +168,50 @@ def test_whisper_model_calls_ensure_av_before_importing_faster_whisper(monkeypat
     monkeypatch.setattr(faster_whisper, "WhisperModel", lambda *a, **k: calls.append("model") or "m")
     assert tr._whisper_model("tiny") == "m"
     assert "av" in calls and calls.index("av") < calls.index("model")
+
+
+class _FakeModel:
+    """Stands in for faster-whisper: one segment with one word, 1 s into whatever audio it is given."""
+
+    def __init__(self):
+        self.lengths, self.kwargs = [], []
+
+    def transcribe(self, audio, **kwargs):
+        from types import SimpleNamespace as NS
+        self.lengths.append(len(audio))
+        self.kwargs.append(kwargs)
+        word = NS(start=1.0, end=1.5, word=" mot", probability=0.9)
+        return iter([NS(start=1.0, end=1.5, text=" mot", words=[word])]), None
+
+
+def _wav(path, seconds):
+    import numpy as np
+    from scipy.io import wavfile
+    wavfile.write(path, 16000, np.zeros(int(seconds * 16000), dtype=np.int16))
+    return path
+
+
+@pytest.fixture
+def fake_model(monkeypatch):
+    model = _FakeModel()
+    monkeypatch.setattr(tr, "_whisper_model", lambda *a, **k: model)
+    monkeypatch.setattr(tr, "pick_device", lambda: ("cpu", "int8"))
+    return model
+
+
+def test_transcribe_range_slices_and_shifts(tmp_path, fake_model):
+    out = tmp_path / "t.json"
+    tr.transcribe(_wav(tmp_path / "a.wav", 10), out, language="fr", start=4.0, end=7.0)
+    # 3 s of margin before, and after up to the end of the file: 1.0 → 10.0
+    assert fake_model.lengths == [9 * 16000]
+    # the fake word comes 1 s into the decoded audio, at 2.0: before the part asked for, so it is not kept
+    assert json.loads(out.read_text(encoding="utf-8"))["segments"] == []
+
+
+def test_transcribe_window_decodes_like_the_main_pass(tmp_path, fake_model):
+    wav = _wav(tmp_path / "a.wav", 10)
+    segs = tr.transcribe_window(wav, 2.0, 6.0, "fr")
+    assert fake_model.lengths == [4 * 16000]
+    assert segs[0]["start"] == 3.0 and segs[0]["words"][0]["start"] == 3.0
+    tr.transcribe(wav, tmp_path / "t.json", language="fr")
+    assert fake_model.kwargs[0] == fake_model.kwargs[1]

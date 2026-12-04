@@ -13,7 +13,7 @@ The only shell commands you may run are the `uv run python -m factory ...` ones 
 
 ## Input
 
-A work directory `<WD>`, the VOD path, the clip language (`fr` or `en`: the language the streamer speaks; everything you write for viewers is in it), the validated moment ids, and the streamer's adjustments (in English or French, e.g. "start 3 ten seconds earlier"). For each id read:
+A work directory `<WD>`, the VOD path, the clip language (`fr` or `en`: the language the streamer speaks; everything you write for viewers is in it), the validated moment ids, the streamer's adjustments (in English or French, e.g. "start 3 ten seconds earlier") and, when given, the path of the streamer's instructions file (`<WD>/instructions.txt`: read it and apply what concerns titles, descriptions, hooks and tone, e.g. "no swearing in titles"). For each id read:
 
 - the moment in `<WD>/moments.json` (start, end, type, summary, hook, speakers);
 - the transcript around the moment, word by word, with `factory words` (never read the whole `transcript.json`);

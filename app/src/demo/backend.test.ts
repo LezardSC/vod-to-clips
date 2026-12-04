@@ -93,7 +93,7 @@ describe("demo backend", () => {
 
   it("start_job_without_snapshot_resolves_and_fails", async () => {
     const { demo, events } = await start("vod", null);
-    const job = demo.api.startJob("x.mp4", null);
+    const job = demo.api.startJob("x.mp4", null, null, null, null);
     await vi.runAllTimersAsync();
     await expect(job).resolves.toBeUndefined();
     expect(tail(phases(events)).phase.kind).toBe("Failed");
@@ -230,7 +230,7 @@ describe("demo backend", () => {
 
   it("cancel_stops_a_sequence_still_playing", async () => {
     const { demo, events } = await start("vod");
-    const job = demo.api.startJob("x.mp4", null);
+    const job = demo.api.startJob("x.mp4", null, null, null, null);
     await vi.advanceTimersByTimeAsync(0);
     await demo.api.cancelJob();
     await vi.runAllTimersAsync();
